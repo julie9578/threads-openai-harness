@@ -1,8 +1,8 @@
 [Unit]
-Description=Run Threads harness Monday, Wednesday and Friday at 09:00 Seoul time
+Description=Run Threads harness every day at 09:00 Seoul time
 
 [Timer]
-OnCalendar=Mon,Wed,Fri *-*-* 09:00:00 Asia/Seoul
+OnCalendar=*-*-* 09:00:00 Asia/Seoul
 Persistent=false
 
 [Install]

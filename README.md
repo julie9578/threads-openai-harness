@@ -1,6 +1,6 @@
 # Threads 개인 브랜딩 하네스
 
-제공한 작업 자료를 바탕으로 Cline에 개발 작업을 지시하거나 개발 개념을 질문하며 배운 내용을 우선 다룹니다. 자료가 부족하거나 최근 글이 개발 지식보다 Cline 사용법에 치우치면 일반적인 개발·AI 주제로 보완하도록 AI에 지시합니다. 편중과 주제 선택은 AI의 판단에 맡기므로 정확하게 보장되지는 않습니다. 첫 주제는 Cline 새 세션의 하네스 구축이며 최근 글과 겹치면 다른 주제를 고르도록 지시합니다. 결과는 번호가 붙은 2~5개 답글 체인(각 게시물 UTF-8 500바이트 이하)입니다. Meta 공식 Threads API로 텍스트 체인을 게시할 수 있습니다. 기본은 **드라이런**이며 실제 게시하려면 명시적으로 `PUBLISH_ENABLED=true`를 설정해야 합니다. 샘플 타이머는 한국 시간 월·수·금 오전 9시입니다.
+제공한 작업 자료를 바탕으로 Cline에 개발 작업을 지시하거나 개발 개념을 질문하며 배운 내용을 우선 다룹니다. 자료가 부족하거나 최근 글이 개발 지식보다 Cline 사용법에 치우치면 일반적인 개발·AI 주제로 보완하도록 AI에 지시합니다. 편중과 주제 선택은 AI의 판단에 맡기므로 정확하게 보장되지는 않습니다. 첫 주제는 Cline 새 세션의 하네스 구축이며 최근 글과 겹치면 다른 주제를 고르도록 지시합니다. 결과는 번호가 붙은 2~5개 답글 체인(각 게시물 UTF-8 500바이트 이하)입니다. Meta 공식 Threads API로 텍스트 체인을 게시할 수 있습니다. 기본은 **드라이런**이며 실제 게시하려면 명시적으로 `PUBLISH_ENABLED=true`를 설정해야 합니다. 샘플 타이머는 한국 시간 매일 오전 9시입니다.
 
 ## 중요한 주의사항
 
@@ -79,7 +79,7 @@ systemctl list-timers threads-harness.timer --all
 sudo journalctl -u threads-harness.service -n 50 --no-pager
 ```
 
-타이머는 서버 로컬 시간대와 상관없이 Asia/Seoul 기준입니다. 해당 systemd가 시간대가 포함된 `OnCalendar`를 지원해야 합니다. `systemd-analyze calendar 'Mon,Wed,Fri *-*-* 09:00:00 Asia/Seoul'`로 확인할 수 있습니다. 중단하려면 `sudo systemctl disable --now threads-harness.timer`를 실행하세요. 타이머가 활성화되어 있으면 드라이런도 매번 API를 호출합니다.
+타이머는 서버 로컬 시간대와 상관없이 Asia/Seoul 기준입니다. 해당 systemd가 시간대가 포함된 `OnCalendar`를 지원해야 합니다. `systemd-analyze calendar '*-*-* 09:00:00 Asia/Seoul'`로 확인할 수 있습니다. 중단하려면 `sudo systemctl disable --now threads-harness.timer`를 실행하세요. 타이머가 활성화되어 있으면 드라이런도 매번 API를 호출합니다.
 
 ## 5. 오류와 복구
 
