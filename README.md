@@ -1,11 +1,11 @@
 # Threads 개인 브랜딩 하네스
 
-개발과 AI 도구를 활용한 작업 자료를 참고해 OpenAI가 주제를 고르고 한국어 글을 작성합니다. Meta 공식 Threads API로 텍스트 글을 게시할 수 있습니다. 기본은 **드라이런**이며 실제 게시하려면 명시적으로 `PUBLISH_ENABLED=true`를 설정해야 합니다. 샘플 타이머는 한국 시간 월·수·금 오전 9시입니다.
+개발과 AI 도구를 활용한 작업 자료를 참고해 Gemini 무료 등급이 주제를 고르고 한국어 글을 작성합니다. Meta 공식 Threads API로 텍스트 글을 게시할 수 있습니다. 기본은 **드라이런**이며 실제 게시하려면 명시적으로 `PUBLISH_ENABLED=true`를 설정해야 합니다. 샘플 타이머는 한국 시간 월·수·금 오전 9시입니다.
 
 ## 중요한 주의사항
 
 - AI의 사실성·품질은 보장되지 않습니다. 작업 자료에 없는 개인 경험을 만들지 않도록 지시하지만 자동 검증하지는 않습니다. 공개 게시 전에 여러 번 초안을 확인하고, 자동 게시의 위험을 이해한 뒤 켜세요.
-- 드라이런도 OpenAI API를 호출하므로 API 사용료가 발생할 수 있습니다. 자료와 최근 글이 OpenAI에 전송됩니다. 비밀번호, 고객 정보, 미공개 자료 등은 넣지 마세요.
+- Gemini 무료 등급은 무료 입력·출력을 제공하는 대신 전송한 내용이 Google 제품 개선에 사용될 수 있습니다. 비밀번호, 고객 정보, 회사 기밀, 미공개 자료 등 민감한 내용은 절대 넣지 마세요. 무료 한도와 모델 제공 여부는 계정·지역·정책에 따라 달라질 수 있습니다.
 - AI가 작성한 글이지만 Meta의 선택적 AI 표시 설정은 자동으로 켜지지 않습니다. [Meta 안내](https://developers.facebook.com/documentation/threads/posts#label-ai-generated-content)를 확인해 필요한 경우 표시 설정과 게시 정책을 검토하세요.
 - 텍스트만 지원합니다. 이미지, 스레드 답글 연결, 미리 예약한 여러 개의 글 큐, 관리자 화면은 지원하지 않습니다. 매 실행마다 글을 새로 생성합니다. `data/profile.md`는 반복 참고하는 자료이며 항목별로 소비하지 않습니다.
 - 실행 시간은 서버 타이머가 결정합니다. 서버가 꺼져 있던 실행은 놓치며, 서버 복구 후 자동으로 보충 게시하지 않습니다. 서버가 항상 켜져 있는지, 디스크·네트워크·토큰 상태를 관리하세요.
@@ -46,7 +46,10 @@ sudo nano .env
 `data/profile.md`에 실제 작업 방식과 경험을 적습니다. 입력된 사실만 사용하도록 프롬프트가 구성되어 있지만 결과는 직접 검토해야 합니다. `.env`에는 아래 값을 입력합니다. systemd `EnvironmentFile` 형식이므로 `KEY=값` 한 줄씩 적고 `export`를 붙이지 않습니다.
 
 ```ini
-OPENAI_API_KEY=본인의_OpenAI_API_키
+AI_PROVIDER=gemini
+GEMINI_API_KEY=본인의_Gemini_API_키
+GEMINI_MODEL=gemini-2.5-flash
+OPENAI_API_KEY=
 OPENAI_MODEL=gpt-4.1-mini
 THREADS_USER_ID=본인의_숫자_사용자_ID
 THREADS_ACCESS_TOKEN=본인의_Threads_토큰
@@ -54,7 +57,7 @@ THREADS_API_VERSION=v1.0
 PUBLISH_ENABLED=false
 ```
 
-OpenAI API 계정과 결제 설정이 필요하며 ChatGPT 구독과 별개일 수 있습니다. 모델은 본인 API 계정에서 사용할 수 있는 모델로 변경할 수 있습니다. Threads 관련 값은 드라이런에는 필요하지 않습니다.
+Google AI Studio에서 Gemini API 키를 발급합니다: [API 키 페이지](https://aistudio.google.com/apikey). 서버에는 `GEMINI_API_KEY`만 넣고 채팅이나 GitHub에 올리지 마세요. `gemini-2.5-flash`는 계정에서 무료 등급으로 제공되는지 확인해야 하며, 무료 등급은 Google의 데이터 사용 조건을 따릅니다. Threads 관련 값은 드라이런에는 필요하지 않습니다.
 
 ## 4. 테스트 및 예약 설정
 
@@ -67,7 +70,7 @@ sudo systemctl start threads-harness.service
 sudo journalctl -u threads-harness.service -n 50 --no-pager
 ```
 
-위 서비스 수동 실행은 `.env`가 `false`면 드라이런입니다. 결과는 `data/state.json`과 systemd 로그에 저장되므로 서버 접근 권한을 신중히 관리하세요. 초안을 확인하고 토큰 설정을 마친 후 자동 게시에 동의한다면 `.env`에서 `PUBLISH_ENABLED=true`로 바꾸세요. 서비스 실행 때마다 환경 파일을 다시 읽습니다.
+위 서비스 수동 실행은 `/etc/threads-harness.env`의 `PUBLISH_ENABLED=false`면 드라이런입니다. 결과는 `data/state.json`과 systemd 로그에 저장되므로 서버 접근 권한을 신중히 관리하세요. 초안을 확인하고 토큰 설정을 마친 후 자동 게시에 동의한다면 환경 파일에서 `PUBLISH_ENABLED=true`로 바꾸세요. 서비스 실행 때마다 환경 파일을 다시 읽습니다.
 
 ```sh
 sudo systemctl enable --now threads-harness.timer
@@ -86,4 +89,4 @@ sudo journalctl -u threads-harness.service -n 50 --no-pager
 
 ## 개발
 
-Node.js 20 이상에서 외부 패키지 설치 없이 `npm test`를 실행합니다. 테스트는 API를 모의 호출하며 실제 계정에 게시하지 않습니다. 실제 API 호환성과 서버 배포는 자격 증명과 서버 접근이 있어야 별도 확인할 수 있습니다.
+Node.js 20 이상에서 외부 패키지 설치 없이 `node --test`를 실행합니다. 테스트는 API를 모의 호출하며 실제 계정에 게시하지 않습니다. 실제 API 호환성과 서버 배포는 자격 증명과 서버 접근이 있어야 별도 확인할 수 있습니다.

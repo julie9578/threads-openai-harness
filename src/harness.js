@@ -7,6 +7,13 @@ export const INSTRUCTIONS = `당신은 개인 브랜딩을 위한 한국어 Thre
 최근 작성한 글과 비슷한 주제나 문구를 피하세요. 과장, 광고 문구, 민감한 정보와 지어낸 링크를 피하세요.
 결과는 게시할 본문만 반환하세요. 제목, 설명, 따옴표, 마크다운 코드 블록은 쓰지 마세요. 이모지는 가급적 쓰지 말고 350자 이내로 작성하세요.`;
 
+function extractGeminiText(body) {
+  const candidate = body?.candidates?.[0];
+  if (!candidate || candidate.finishReason !== 'STOP') throw new Error('Gemini 응답이 완료되지 않았습니다.');
+  const text = (candidate.content?.parts || []).filter(part => typeof part.text === 'string').map(part => part.text).join('');
+  return validateText(text);
+}
+
 export function validateText(value) {
   const text = typeof value === 'string' ? value.trim() : '';
   if (!text) throw new Error('생성된 글이 비어 있습니다.');
@@ -29,6 +36,23 @@ export async function generatePost({ apiKey, model, profile, recent = [], fetchI
   if (body.status !== 'completed') throw new Error('OpenAI 응답이 완료되지 않았습니다.');
   const text = (body.output || []).filter(item => item.type === 'message').flatMap(item => item.content || []).filter(item => item.type === 'output_text').map(item => item.text).join('');
   return validateText(text);
+}
+
+export async function generateGeminiPost({ apiKey, model, profile, recent = [], fetchImpl = fetch }) {
+  if (!apiKey) throw new Error('GEMINI_API_KEY가 필요합니다.');
+  if (!profile.trim()) throw new Error('작업 참고 자료가 비어 있습니다.');
+  const response = await fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
+    body: JSON.stringify({
+      system_instruction: { parts: [{ text: INSTRUCTIONS }] },
+      contents: [{ role: 'user', parts: [{ text: `작업 참고 자료:\n${profile}\n\n최근 글:\n${recent.join('\n---\n') || '(없음)'}` }] }],
+      generationConfig: { temperature: 0.8, maxOutputTokens: 350 },
+    }),
+    signal: AbortSignal.timeout(60000),
+  });
+  if (!response.ok) throw new Error(`Gemini 요청 실패 (HTTP ${response.status}). API 키와 무료 한도를 확인하세요.`);
+  return extractGeminiText(await response.json());
 }
 
 async function threadsRequest(url, token, params, fetchImpl) {
@@ -74,7 +98,8 @@ export async function run({ config, profile, dir, fetchImpl = fetch, now = new D
   if (state.pending) throw new Error('이전 게시 결과가 불확실합니다. Threads에서 확인 후 상태 파일의 pending을 직접 정리하세요.');
   const date = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
   if (config.publish && state.history.some(item => item.date === date && item.status === 'published')) throw new Error('오늘 이미 게시했습니다.');
-  const text = await generatePost({ apiKey: config.openaiKey, model: config.model, profile, recent: state.history.slice(-10).map(item => item.text), fetchImpl });
+  const generate = config.provider === 'gemini' ? generateGeminiPost : generatePost;
+  const text = await generate({ apiKey: config.apiKey || config.openaiKey, model: config.model, profile, recent: state.history.slice(-10).map(item => item.text), fetchImpl });
   if (!config.publish) {
     state.history.push({ date, status: 'draft', text });
     await saveState(dir, state);

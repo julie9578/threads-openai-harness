@@ -3,11 +3,12 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { generatePost, loadState, run, validateText } from '../src/harness.js';
+import { generateGeminiPost, generatePost, loadState, run, validateText } from '../src/harness.js';
 
 const config = { openaiKey: 'key', model: 'model', userId: '123', token: 'token', version: 'v1.0', publish: false };
 const response = body => ({ ok: true, status: 200, json: async () => body });
 const openai = () => response({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: '개발하면서 배운 점을 나눕니다.' }] }] });
+const gemini = () => response({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '개발하면서 배운 점을 나눕니다.' }] } }] });
 const date = new Date('2026-11-23T00:00:00Z');
 
 async function tempDir(t) {
@@ -29,6 +30,15 @@ test('OpenAI 요청에 자료와 최근 글을 넣고 응답을 추출한다', a
   assert.equal(request.url, 'https://api.openai.com/v1/responses');
   assert.match(request.body, /내 작업/);
   assert.match(request.body, /이전 글/);
+});
+
+test('Gemini 요청에 API 키 헤더와 지침을 넣고 응답을 추출한다', async () => {
+  let request;
+  const text = await generateGeminiPost({ apiKey: 'key', model: 'gemini-2.5-flash', profile: '내 작업', recent: ['이전 글'], fetchImpl: async (url, options) => { request = { url, ...options }; return gemini(); } });
+  assert.equal(text, '개발하면서 배운 점을 나눕니다.');
+  assert.match(request.url, /models\/gemini-2\.5-flash:generateContent$/);
+  assert.equal(request.options?.headers?.['x-goog-api-key'] ?? request.headers['x-goog-api-key'], 'key');
+  assert.match(request.body, /내 작업/);
 });
 
 test('드라이런은 게시하지 않고 초안을 저장한다', async t => {
@@ -80,4 +90,8 @@ test('게시 결과 불확실 시 pending을 보존하고 자동 재시도를 �
 
 test('미완료 OpenAI 응답을 거부한다', async () => {
   await assert.rejects(generatePost({ apiKey: 'x', model: 'x', profile: 'x', fetchImpl: async () => response({ status: 'incomplete', output: [] }) }), /완료되지/);
+});
+
+test('미완료 Gemini 응답을 거부한다', async () => {
+  await assert.rejects(generateGeminiPost({ apiKey: 'x', model: 'x', profile: 'x', fetchImpl: async () => response({ candidates: [{ finishReason: 'MAX_TOKENS', content: { parts: [] } }] }) }), /완료되지/);
 });
