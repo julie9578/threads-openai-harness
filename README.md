@@ -1,6 +1,6 @@
 # Threads 개인 브랜딩 하네스
 
-개발과 AI 도구를 활용한 작업 자료를 참고해 Gemini 무료 등급이 주제를 고르고 한국어 글을 작성합니다. Meta 공식 Threads API로 텍스트 글을 게시할 수 있습니다. 기본은 **드라이런**이며 실제 게시하려면 명시적으로 `PUBLISH_ENABLED=true`를 설정해야 합니다. 샘플 타이머는 한국 시간 월·수·금 오전 9시입니다.
+제공한 작업 자료를 바탕으로 Cline에 개발 작업을 지시하거나 개발 개념을 질문하며 배운 내용을 우선 다룹니다. 자료가 부족하거나 최근 글이 개발 지식보다 Cline 사용법에 치우치면 일반적인 개발·AI 주제로 보완하도록 AI에 지시합니다. 편중과 주제 선택은 AI의 판단에 맡기므로 정확하게 보장되지는 않습니다. 첫 주제는 Cline 새 세션의 하네스 구축이며 최근 글과 겹치면 다른 주제를 고르도록 지시합니다. 결과는 번호가 붙은 2~5개 답글 체인(각 게시물 UTF-8 500바이트 이하)입니다. Meta 공식 Threads API로 텍스트 체인을 게시할 수 있습니다. 기본은 **드라이런**이며 실제 게시하려면 명시적으로 `PUBLISH_ENABLED=true`를 설정해야 합니다. 샘플 타이머는 한국 시간 월·수·금 오전 9시입니다.
 
 ## 중요한 주의사항
 
@@ -8,9 +8,9 @@
 - 참고 자료가 일반적인 방향만 담겨 있으면 모델은 사실처럼 보이는 문장을 만들 수 있습니다. 현재 프롬프트는 1인칭 경험담을 금지하지만 완전한 사실 검증은 아니므로, `PUBLISH_ENABLED=true` 전에 실제 초안을 확인하세요.
 - Gemini 무료 등급은 무료 입력·출력을 제공하는 대신 전송한 내용이 Google 제품 개선에 사용될 수 있습니다. 비밀번호, 고객 정보, 회사 기밀, 미공개 자료 등 민감한 내용은 절대 넣지 마세요. 무료 한도와 모델 제공 여부는 계정·지역·정책에 따라 달라질 수 있습니다.
 - AI가 작성한 글이지만 Meta의 선택적 AI 표시 설정은 자동으로 켜지지 않습니다. [Meta 안내](https://developers.facebook.com/documentation/threads/posts#label-ai-generated-content)를 확인해 필요한 경우 표시 설정과 게시 정책을 검토하세요.
-- 텍스트만 지원합니다. 이미지, 스레드 답글 연결, 미리 예약한 여러 개의 글 큐, 관리자 화면은 지원하지 않습니다. 매 실행마다 글을 새로 생성합니다. `data/profile.md`는 반복 참고하는 자료이며 항목별로 소비하지 않습니다.
+- 텍스트 게시물과 번호가 붙은 답글 체인을 지원합니다. 이미지, 미리 예약한 여러 개의 글 큐, 관리자 화면은 지원하지 않습니다. 매 실행마다 글을 새로 생성합니다. `data/profile.md`는 반복 참고하는 자료이며 항목별로 소비하지 않습니다.
 - 실행 시간은 서버 타이머가 결정합니다. 서버가 꺼져 있던 실행은 놓치며, 서버 복구 후 자동으로 보충 게시하지 않습니다. 서버가 항상 켜져 있는지, 디스크·네트워크·토큰 상태를 관리하세요.
-- 중복 방지는 **한 서버의 동일한 `data` 디렉터리**에만 적용됩니다. 별도 서버/계정에서 동시에 실행하지 마세요. 날짜당 게시 1개로 제한합니다. 중복·누락을 완전히 방지할 수는 없습니다.
+- 중복 방지는 **한 서버의 동일한 `data` 디렉터리**에만 적용됩니다. 별도 서버/계정에서 동시에 실행하지 마세요. 한국 날짜당 게시 체인 1개로 제한합니다. 중복·누락을 완전히 방지할 수는 없습니다.
 - 게시 결과가 불확실하면 자동 재시도를 중단합니다. 아래 복구 절차를 따르세요. Git 저장소에는 API 키, 프로필, 게시 이력이 포함되지 않습니다.
 
 ## 1. Threads API 준비 상태 확인
@@ -36,15 +36,15 @@ sudo git clone https://github.com/julie9578/threads-openai-harness.git /opt/thre
 cd /opt/threads-openai-harness
 sudo mkdir -p data
 sudo cp profile.example.md data/profile.md
-sudo cp .env.example .env
+sudo cp .env.example /etc/threads-harness.env
 sudo chown -R threads-harness:threads-harness /opt/threads-openai-harness
 sudo chmod 700 data
-sudo chmod 600 .env data/profile.md
+sudo chmod 600 /etc/threads-harness.env data/profile.md
 sudo nano data/profile.md
-sudo nano .env
+sudo nano /etc/threads-harness.env
 ```
 
-`data/profile.md`에 실제 작업 방식과 경험을 적습니다. 입력된 사실만 사용하도록 프롬프트가 구성되어 있지만 결과는 직접 검토해야 합니다. `.env`에는 아래 값을 입력합니다. systemd `EnvironmentFile` 형식이므로 `KEY=값` 한 줄씩 적고 `export`를 붙이지 않습니다.
+`data/profile.md`에 실제 작업 방식과 경험을 적습니다. 독자는 Cline과 개발을 배우는 사람으로 가정하고, 질문이나 맥락에서 시작해 핵심 설명과 예시, 필요하면 다음에 알아볼 점을 담도록 지시합니다. 입력된 사실만 사용하도록 프롬프트가 구성되어 있으며, 문체를 결정하기 전까지 설명형을 임시 기본값으로 사용하고 실제로 한 일처럼 보이는 1인칭 경험·성과를 쓰지 않도록 지시합니다. 결과는 자동 검증되지 않습니다. 서비스가 읽는 `/etc/threads-harness.env`에는 아래 값을 입력합니다. systemd `EnvironmentFile` 형식이므로 `KEY=값` 한 줄씩 적고 `export`를 붙이지 않습니다. CLI는 `.env` 파일을 자동으로 읽지 않습니다.
 
 ```ini
 AI_PROVIDER=gemini
@@ -71,7 +71,7 @@ sudo systemctl start threads-harness.service
 sudo journalctl -u threads-harness.service -n 50 --no-pager
 ```
 
-위 서비스 수동 실행은 `/etc/threads-harness.env`의 `PUBLISH_ENABLED=false`면 드라이런입니다. 결과는 `data/state.json`과 systemd 로그에 저장되므로 서버 접근 권한을 신중히 관리하세요. 초안을 확인하고 토큰 설정을 마친 후 자동 게시에 동의한다면 환경 파일에서 `PUBLISH_ENABLED=true`로 바꾸세요. 서비스 실행 때마다 환경 파일을 다시 읽습니다.
+위 서비스 수동 실행은 `/etc/threads-harness.env`의 `PUBLISH_ENABLED=false`면 드라이런입니다. 결과는 `data/state.json`과 systemd 로그에 저장되므로 서버 접근 권한을 신중히 관리하세요. 초안을 확인하고 토큰 설정을 마친 후 자동 게시를 **수락**한다면 환경 파일에서 `PUBLISH_ENABLED=true`로 바꾸세요. 이 값은 승인 프롬프트가 아니라 자동 게시에 대한 운영자의 명시적 동의이며, true이면 생성된 체인을 별도 확인 없이 게시합니다. 서비스 실행 때마다 환경 파일을 다시 읽습니다.
 
 ```sh
 sudo systemctl enable --now threads-harness.timer
@@ -84,7 +84,9 @@ sudo journalctl -u threads-harness.service -n 50 --no-pager
 ## 5. 오류와 복구
 
 - 서비스 실패는 `sudo journalctl -u threads-harness.service -n 100 --no-pager`로 확인합니다. 현재 별도의 실패 알림은 없습니다. 토큰 만료와 디스크 공간, 예약 동작은 직접 모니터링해야 합니다.
-- `pending` 오류: 게시 요청이 성공했는지 불확실한 상태입니다. **먼저 Threads 계정에서 해당 글이 실제 게시됐는지 확인**하세요. `data/state.json`의 `pending`에 글, 날짜, 컨테이너 ID가 있습니다. 실제 게시됐다면 이 항목을 `history`에 `status: "published"`와 함께 추가하고 `pending`을 `null`로 바꾸세요. 게시되지 않은 것이 확인된 경우에만 `pending`을 `null`로 바꾸고 다음 실행을 허용하세요. JSON 편집 전 백업하고, 서비스가 실행 중이지 않은지 확인하세요. 결과를 확인할 수 없다면 자동 실행을 중단한 채 확인하세요.
+- `pending` 오류: 자동 실행을 중단하고 서비스가 실행 중이지 않은지 확인한 뒤 `data/state.json`을 백업하세요. 체인 `pending`은 `date`, `text`, `posts`, `containerId`, `ids`, `next`, `startedAt`를 담습니다. `ids`는 확인된 게시물 ID, `next`는 다음 게시물의 0부터 시작하는 인덱스입니다. 각 게시 성공 후 `containerId`는 `null`이 되고 `next`가 증가합니다. `containerId`가 null이 아니면 `posts[next]`의 게시 결과가 불확실하므로 **Threads에서 해당 글과 ID를 확인**하세요. null이면 `ids`는 확인된 게시물이고 다음 부분은 아직 게시되지 않았습니다. 답글 컨테이너 생성 실패를 포함해 체인 전체가 끝날 때까지 pending이 남으며 자동으로 이어서 게시하지 않습니다.
+  - 실제 게시된 부분이 하나라도 있다면 확인된 ID와 글을 `history`에 `date`, `status: "published"`, `text`, `posts`, `id`(첫 게시물 ID), `ids`로 기록한 다음에만 `pending`을 `null`로 바꾸세요. 일부만 게시된 경우 실제 확인된 부분과 ID만 기록하세요. 이 기록이 같은 날 새 체인의 중복 게시를 막습니다. **부분 체인을 기록하지 않고 pending을 지워 같은 날 재실행하지 마세요.**
+  - 실제 게시된 부분이 없다는 사실이 확인된 경우에만 기록 없이 `pending`을 `null`로 바꿀 수 있습니다. 결과를 확인할 수 없다면 자동 실행을 중단한 채 수동으로 대조하세요. 이전 단일 글 형식의 `pending`에는 `posts`, `ids`, `next`가 없을 수 있습니다. 그 경우 기존 `date`, `text`, `containerId`로 Threads를 확인하고 게시됐다면 해당 `date`, `text`, `status: "published"`와 확인한 `id`를 이력에 기록한 후 정리하세요.
 - `data/run.lock` 오류: 프로세스가 비정상 종료됐을 수 있습니다. 먼저 실행 중인 서비스가 없는지 확인하고 `pending` 복구가 필요한지 확인한 뒤 빈 잠금 디렉터리를 삭제하세요. 프로세스가 실행 중일 때는 삭제하면 안 됩니다.
 - 글이 너무 길면 게시하지 않고 실패합니다. 기존 출력이 UTF-8 500바이트 이하가 되도록 프롬프트나 자료를 조정한 뒤 다시 실행하세요. 이는 한글에 대해 보수적인 제한입니다.
 

@@ -1,14 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { generateGeminiPost, generatePost, loadState, run, validateText } from '../src/harness.js';
+import { generateGeminiPost, generatePost, loadState, run, validateText, validateThreadParts } from '../src/harness.js';
 
 const config = { openaiKey: 'key', model: 'model', userId: '123', token: 'token', version: 'v1.0', publish: false };
 const response = body => ({ ok: true, status: 200, json: async () => body });
-const openai = () => response({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: '개발하면서 배운 점을 나눕니다.' }] }] });
-const gemini = () => response({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '개발하면서 배운 점을 나눕니다.' }] } }] });
+const thread = { parts: ['첫 번째 관찰입니다.', '다음으로 적용할 질문입니다.'] };
+const openai = () => response({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify(thread) }] }] });
+const gemini = () => response({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(thread) }] } }] });
 const date = new Date('2026-11-23T00:00:00Z');
 
 async function tempDir(t) {
@@ -23,10 +24,16 @@ test('텍스트 길이와 빈 문자열을 검증한다', () => {
   assert.throws(() => validateText('가'.repeat(167)));
 });
 
+test('thread parts를 번호 매기고 malformed/count/중복 번호를 거부한다', () => {
+  assert.deepEqual(validateThreadParts(thread), ['1/2 첫 번째 관찰입니다.', '2/2 다음으로 적용할 질문입니다.']);
+  for (const value of [{ parts: ['하나'] }, { parts: ['1/2 이미 번호', '둘'] }, '{bad json}', { parts: ['', '둘'] }]) assert.throws(() => validateThreadParts(value));
+  assert.throws(() => validateThreadParts({ parts: ['가'.repeat(500), '둘'] }));
+});
+
 test('OpenAI 요청에 자료와 최근 글을 넣고 응답을 추출한다', async () => {
   let request;
   const text = await generatePost({ apiKey: 'key', model: 'model', profile: '내 작업', recent: ['이전 글'], fetchImpl: async (url, options) => { request = { url, ...options }; return openai(); } });
-  assert.equal(text, '개발하면서 배운 점을 나눕니다.');
+  assert.deepEqual(text, ['1/2 첫 번째 관찰입니다.', '2/2 다음으로 적용할 질문입니다.']);
   assert.equal(request.url, 'https://api.openai.com/v1/responses');
   assert.match(request.body, /내 작업/);
   assert.match(request.body, /이전 글/);
@@ -35,7 +42,7 @@ test('OpenAI 요청에 자료와 최근 글을 넣고 응답을 추출한다', a
 test('Gemini 요청에 API 키 헤더와 지침을 넣고 응답을 추출한다', async () => {
   let request;
   const text = await generateGeminiPost({ apiKey: 'key', model: 'gemini-2.5-flash', profile: '내 작업', recent: ['이전 글'], fetchImpl: async (url, options) => { request = { url, ...options }; return gemini(); } });
-  assert.equal(text, '개발하면서 배운 점을 나눕니다.');
+  assert.deepEqual(text, ['1/2 첫 번째 관찰입니다.', '2/2 다음으로 적용할 질문입니다.']);
   assert.match(request.url, /models\/gemini-2\.5-flash:generateContent$/);
   assert.equal(request.options?.headers?.['x-goog-api-key'] ?? request.headers['x-goog-api-key'], 'key');
   assert.match(request.body, /내 작업/);
@@ -43,21 +50,21 @@ test('Gemini 요청에 API 키 헤더와 지침을 넣고 응답을 추출한다
 });
 
 test('Gemini의 내부 생각 텍스트는 게시 글에서 제외한다', async () => {
-  const fetchImpl = async () => response({ candidates: [{ finishReason: 'STOP', content: { parts: [{ thought: true, text: '내부 생각' }, { text: '게시 글' }] } }] });
-  assert.equal(await generateGeminiPost({ apiKey: 'x', model: 'x', profile: 'x', fetchImpl }), '게시 글');
+  const fetchImpl = async () => response({ candidates: [{ finishReason: 'STOP', content: { parts: [{ thought: true, text: '내부 생각' }, { text: JSON.stringify({ parts: ['게시 글', '게시 글'] }) }] } }] });
+  assert.deepEqual(await generateGeminiPost({ apiKey: 'x', model: 'x', profile: 'x', fetchImpl }), ['1/2 게시 글', '2/2 게시 글']);
 });
 
 test('Gemini 글이 길면 한 번만 짧게 다시 생성한다', async () => {
   let calls = 0;
-  const fetchImpl = async () => response({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: ++calls === 1 ? '가'.repeat(167) : '짧은 글' }] } }] });
-  assert.equal(await generateGeminiPost({ apiKey: 'x', model: 'x', profile: 'x', fetchImpl }), '짧은 글');
+  const fetchImpl = async () => response({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(++calls === 1 ? { parts: ['가'.repeat(500), '둘'] } : thread) }] } }] });
+  assert.deepEqual(await generateGeminiPost({ apiKey: 'x', model: 'x', profile: 'x', fetchImpl }), ['1/2 첫 번째 관찰입니다.', '2/2 다음으로 적용할 질문입니다.']);
   assert.equal(calls, 2);
 });
 
 test('Gemini 글이 재작성 후에도 길면 게시하지 않는다', async () => {
   let calls = 0;
-  const fetchImpl = async () => { calls++; return response({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '가'.repeat(167) }] } }] }); };
-  await assert.rejects(generateGeminiPost({ apiKey: 'x', model: 'x', profile: 'x', fetchImpl }), /안전한 길이/);
+  const fetchImpl = async () => { calls++; return response({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify({ parts: ['가'.repeat(500), '둘'] }) }] } }] }); };
+  await assert.rejects(generateGeminiPost({ apiKey: 'x', model: 'x', profile: 'x', fetchImpl }), /500/);
   assert.equal(calls, 2);
 });
 
@@ -65,7 +72,7 @@ test('Gemini의 일시적인 서버 오류는 제한적으로 재시도한다', 
   let calls = 0;
   const waits = [];
   const fetchImpl = async () => ++calls < 3 ? { ok: false, status: 503 } : gemini();
-  assert.equal(await generateGeminiPost({ apiKey: 'x', model: 'x', profile: 'x', fetchImpl, sleep: async ms => waits.push(ms) }), '개발하면서 배운 점을 나눕니다.');
+  assert.deepEqual(await generateGeminiPost({ apiKey: 'x', model: 'x', profile: 'x', fetchImpl, sleep: async ms => waits.push(ms) }), ['1/2 첫 번째 관찰입니다.', '2/2 다음으로 적용할 질문입니다.']);
   assert.equal(calls, 3);
   assert.deepEqual(waits, [5000, 10000]);
 });
@@ -89,6 +96,7 @@ test('드라이런은 게시하지 않고 초안을 저장한다', async t => {
   let calls = 0;
   const result = await run({ config, profile: '개발 작업', dir, now: date, fetchImpl: async () => { calls++; return openai(); } });
   assert.equal(result.status, 'draft');
+  assert.deepEqual(result.posts, ['1/2 첫 번째 관찰입니다.', '2/2 다음으로 적용할 질문입니다.']);
   assert.equal(calls, 1);
   assert.equal((await loadState(dir)).history[0].status, 'draft');
 });
@@ -99,17 +107,19 @@ test('게시 성공 시 두 단계 API와 상태 기록, 날짜별 중복 방지
   const fetchImpl = async (url, options) => {
     requests.push({ url, options });
     if (url.includes('openai.com')) return openai();
-    if (url.endsWith('/threads')) return response({ id: 'container' });
-    assert.equal((await loadState(dir)).pending.containerId, 'container');
-    return response({ id: 'post' });
+    if (url.endsWith('/threads')) return response({ id: '100' });
+    assert.equal((await loadState(dir)).pending.containerId, '100');
+    return response({ id: '200' });
   };
   const published = { ...config, publish: true };
   const result = await run({ config: published, profile: '개발 작업', dir, now: date, fetchImpl });
-  assert.equal(result.id, 'post');
-  assert.equal(requests.length, 3);
+  assert.equal(result.id, '200');
+  assert.equal(result.ids.length, 2);
+  assert.equal(requests.length, 5);
   assert.equal(requests[1].options.body.get('media_type'), 'TEXT');
   assert.equal(requests[1].options.body.get('access_token'), 'token');
-  assert.equal(requests[2].options.body.get('creation_id'), 'container');
+  assert.equal(requests[2].options.body.get('creation_id'), '100');
+  assert.equal(requests[3].options.body.get('reply_to_id'), '200');
   assert.equal((await loadState(dir)).pending, null);
   await assert.rejects(run({ config: published, profile: '개발 작업', dir, now: date, fetchImpl }), /이미 게시/);
 });
@@ -120,15 +130,15 @@ test('게시 결과 불확실 시 pending을 보존하고 자동 재시도를 �
   const fetchImpl = async url => {
     calls++;
     if (url.includes('openai.com')) return openai();
-    if (url.endsWith('/threads')) return response({ id: 'container' });
+    if (url.endsWith('/threads')) return response({ id: '100' });
     throw new Error('timeout');
   };
   const published = { ...config, publish: true };
   await assert.rejects(run({ config: published, profile: '개발 작업', dir, now: date, fetchImpl }), /timeout/);
-  assert.equal((await loadState(dir)).pending.containerId, 'container');
+  assert.equal((await loadState(dir)).pending.containerId, '100');
   await assert.rejects(run({ config: published, profile: '개발 작업', dir, now: date, fetchImpl }), /불확실/);
   assert.equal(calls, 3);
-  assert.ok((await readFile(path.join(dir, 'state.json'), 'utf8')).includes('container'));
+  assert.ok((await readFile(path.join(dir, 'state.json'), 'utf8')).includes('100'));
 });
 
 test('미완료 OpenAI 응답을 거부한다', async () => {
@@ -137,4 +147,111 @@ test('미완료 OpenAI 응답을 거부한다', async () => {
 
 test('미완료 Gemini 응답을 거부한다', async () => {
   await assert.rejects(generateGeminiPost({ apiKey: 'x', model: 'x', profile: 'x', fetchImpl: async () => response({ candidates: [{ finishReason: 'MAX_TOKENS', content: { parts: [] } }] }) }), /완료되지/);
+});
+
+test('번호 포함 UTF-8 500바이트 경계와 모든 parts 형식을 검증한다', () => {
+  assert.deepEqual(validateThreadParts(JSON.stringify({ parts: ['가'.repeat(165) + 'a', '끝'] })), [`1/2 ${'가'.repeat(165)}a`, '2/2 끝']);
+  for (const invalid of [null, [], {}, { parts: [] }, { parts: Array(6).fill('글') }, { parts: ['글', 3] }, { parts: ['글', '  '] }, { parts: ['글', ' 2 / 2 이미 번호'] }, { parts: ['가'.repeat(166), '끝'] }]) {
+    assert.throws(() => validateThreadParts(invalid));
+  }
+  assert.deepEqual(validateThreadParts({ parts: [' a ', 'b', 'c', 'd', 'e'] }), ['1/5 a', '2/5 b', '3/5 c', '4/5 d', '5/5 e']);
+});
+
+test('Gemini 잘못된 JSON은 한 번 재생성하고 미완료 응답은 재시도하지 않는다', async () => {
+  let calls = 0;
+  const fetchImpl = async () => ++calls === 1 ? response({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: 'not json' }] } }] }) : gemini();
+  assert.equal((await generateGeminiPost({ apiKey: 'x', model: 'x', profile: 'x', fetchImpl })).length, 2);
+  assert.equal(calls, 2);
+  calls = 0;
+  await assert.rejects(generateGeminiPost({ apiKey: 'x', model: 'x', profile: 'x', fetchImpl: async () => { calls++; return response({ candidates: [{ finishReason: 'MAX_TOKENS' }] }); } }), /완료되지/);
+  assert.equal(calls, 1);
+});
+
+test('세 글 체인은 직전 게시물에 답글을 달고 각 게시 전에 pending을 디스크에 기록한다', async t => {
+  const dir = await tempDir(t);
+  const parts = ['첫 글', '중간 글', '마지막 글'];
+  const posts = parts.map((part, i) => `${i + 1}/3 ${part}`);
+  const containers = ['101', '102', '103'];
+  const ids = ['201', '202', '203'];
+  let created = 0;
+  let published = 0;
+  const fetchImpl = async (url, options) => {
+    if (url.includes('openai.com')) return response({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify({ parts }) }] }] });
+    if (url.endsWith('/threads')) {
+      const i = created++;
+      assert.equal(options.body.get('text'), posts[i]);
+      assert.equal(options.body.get('reply_to_id'), i ? ids[i - 1] : null);
+      if (i) {
+        const pending = (await loadState(dir)).pending;
+        assert.deepEqual(pending.ids, ids.slice(0, i));
+        assert.equal(pending.next, i);
+        assert.equal(pending.containerId, null);
+      }
+      return response({ id: containers[i] });
+    }
+    const i = published++;
+    const pending = (await loadState(dir)).pending;
+    assert.equal(options.body.get('creation_id'), containers[i]);
+    assert.equal(pending.containerId, containers[i]);
+    assert.deepEqual(pending.ids, ids.slice(0, i));
+    assert.deepEqual(pending.posts, posts);
+    assert.equal(pending.next, i);
+    return response({ id: ids[i] });
+  };
+  const result = await run({ config: { ...config, publish: true }, profile: '자료', dir, now: date, fetchImpl });
+  assert.deepEqual(result, { status: 'published', text: posts.join('\n\n'), posts, id: ids[0], ids });
+  const state = await loadState(dir);
+  assert.equal(state.pending, null);
+  assert.deepEqual(state.history[0], { date: '2026-11-23', ...result });
+});
+
+for (const failure of ['reply creation', 'reply publish timeout', 'reply publish malformed id']) {
+  test(`${failure}: 확인된 게시와 불확실한 결과를 보존하고 재시도를 차단한다`, async t => {
+    const dir = await tempDir(t);
+    let creates = 0;
+    let publishes = 0;
+    let calls = 0;
+    const fetchImpl = async url => {
+      calls++;
+      if (url.includes('openai.com')) return openai();
+      if (url.endsWith('/threads')) {
+        if (++creates === 2 && failure === 'reply creation') throw new Error('create failed');
+        return response({ id: String(100 + creates) });
+      }
+      if (++publishes === 1) return response({ id: '201' });
+      if (failure === 'reply publish timeout') throw new Error('timeout');
+      return response({ id: 'not-numeric' });
+    };
+    const options = { config: { ...config, publish: true }, profile: '자료', dir, now: date, fetchImpl };
+    await assert.rejects(run(options));
+    const state = await loadState(dir);
+    assert.deepEqual(state.history, []);
+    assert.deepEqual(state.pending.ids, ['201']);
+    assert.equal(state.pending.next, 1);
+    assert.equal(state.pending.containerId, failure === 'reply creation' ? null : '102');
+    const beforeRetry = calls;
+    await assert.rejects(run(options), /불확실/);
+    assert.equal(calls, beforeRetry);
+  });
+}
+
+test('이전 단일 글 이력은 최근 글로 사용하고 같은 날 게시를 막는다', async t => {
+  const dir = await tempDir(t);
+  const history = [{ date: '2026-11-22', status: 'published', text: '이전 단일 글', id: '42' }];
+  await writeFile(path.join(dir, 'state.json'), JSON.stringify({ history, pending: null }));
+  let request;
+  await run({ config, profile: '자료', dir, now: date, fetchImpl: async (_url, options) => { request = options; return openai(); } });
+  assert.match(request.body, /이전 단일 글/);
+  assert.deepEqual((await loadState(dir)).history[0], history[0]);
+  history[0].date = '2026-11-23';
+  await writeFile(path.join(dir, 'state.json'), JSON.stringify({ history, pending: null }));
+  await assert.rejects(run({ config: { ...config, publish: true }, profile: '자료', dir, now: date, fetchImpl: () => { throw new Error('should not request'); } }), /이미 게시/);
+});
+
+test('구형 pending과 손상된 상태는 네트워크 요청 전에 차단한다', async t => {
+  const dir = await tempDir(t);
+  for (const state of [{ history: [], pending: { date: '2026-11-22', text: '이전 글', containerId: '123' } }, { history: [] }, { history: [null], pending: null }, { history: 'invalid', pending: null }]) {
+    await writeFile(path.join(dir, 'state.json'), JSON.stringify(state));
+    await assert.rejects(run({ config: { ...config, publish: true }, profile: '자료', dir, now: date, fetchImpl: () => { throw new Error('unexpected network call'); } }), /불확실|상태 파일/);
+  }
 });
