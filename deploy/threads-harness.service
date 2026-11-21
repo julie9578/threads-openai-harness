@@ -1,0 +1,9 @@
+[Unit]
+Description=Threads OpenAI posting harness
+
+[Service]
+Type=oneshot
+User=threads-harness
+WorkingDirectory=/opt/threads-openai-harness
+EnvironmentFile=/opt/threads-openai-harness/.env
+ExecStart=/usr/bin/node /opt/threads-openai-harness/src/cli.js

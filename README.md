@@ -1,0 +1,89 @@
+# Threads 개인 브랜딩 하네스
+
+개발과 AI 도구를 활용한 작업 자료를 참고해 OpenAI가 주제를 고르고 한국어 글을 작성합니다. Meta 공식 Threads API로 텍스트 글을 게시할 수 있습니다. 기본은 **드라이런**이며 실제 게시하려면 명시적으로 `PUBLISH_ENABLED=true`를 설정해야 합니다. 샘플 타이머는 한국 시간 월·수·금 오전 9시입니다.
+
+## 중요한 주의사항
+
+- AI의 사실성·품질은 보장되지 않습니다. 작업 자료에 없는 개인 경험을 만들지 않도록 지시하지만 자동 검증하지는 않습니다. 공개 게시 전에 여러 번 초안을 확인하고, 자동 게시의 위험을 이해한 뒤 켜세요.
+- 드라이런도 OpenAI API를 호출하므로 API 사용료가 발생할 수 있습니다. 자료와 최근 글이 OpenAI에 전송됩니다. 비밀번호, 고객 정보, 미공개 자료 등은 넣지 마세요.
+- AI가 작성한 글이지만 Meta의 선택적 AI 표시 설정은 자동으로 켜지지 않습니다. [Meta 안내](https://developers.facebook.com/documentation/threads/posts#label-ai-generated-content)를 확인해 필요한 경우 표시 설정과 게시 정책을 검토하세요.
+- 텍스트만 지원합니다. 이미지, 스레드 답글 연결, 미리 예약한 여러 개의 글 큐, 관리자 화면은 지원하지 않습니다. 매 실행마다 글을 새로 생성합니다. `data/profile.md`는 반복 참고하는 자료이며 항목별로 소비하지 않습니다.
+- 실행 시간은 서버 타이머가 결정합니다. 서버가 꺼져 있던 실행은 놓치며, 서버 복구 후 자동으로 보충 게시하지 않습니다. 서버가 항상 켜져 있는지, 디스크·네트워크·토큰 상태를 관리하세요.
+- 중복 방지는 **한 서버의 동일한 `data` 디렉터리**에만 적용됩니다. 별도 서버/계정에서 동시에 실행하지 마세요. 날짜당 게시 1개로 제한합니다. 중복·누락을 완전히 방지할 수는 없습니다.
+- 게시 결과가 불확실하면 자동 재시도를 중단합니다. 아래 복구 절차를 따르세요. Git 저장소에는 API 키, 프로필, 게시 이력이 포함되지 않습니다.
+
+## 1. Threads API 준비 상태 확인
+
+1. [Meta 개발자 앱 목록](https://developers.facebook.com/apps/)에 로그인해 Threads 용도로 만든 앱이 있는지 확인합니다. 없다면 새 앱을 만들고 **Threads use case**를 선택합니다.
+2. 앱 대시보드에서 Threads 설정 및 `threads_basic`, `threads_content_publish` 권한을 확인합니다. 앱이 개발 모드이거나 게시 권한의 고급 액세스 승인을 받지 않았다면 자신의 Threads 계정을 앱의 **Threads Tester**로 초대하고, Threads 계정 설정의 웹사이트 권한에서 초대를 수락합니다.
+3. [Meta 시작 안내](https://developers.facebook.com/docs/threads/get-started/) 및 [토큰 발급 안내](https://developers.facebook.com/documentation/threads/get-started/get-access-tokens-and-permissions)를 따라 본인 계정으로 인증하고 두 권한을 승인해 **Threads 사용자 액세스 토큰**과 사용자 ID를 얻습니다. 인증 코드를 토큰으로 교환한 응답의 `user_id`가 필요한 숫자 ID입니다. Threads 사용자 이름이 아닙니다. 토큰은 이 채팅이나 GitHub에 올리지 마세요.
+4. [토큰 디버거](https://developers.facebook.com/tools/debug/accesstoken/)에서 권한과 만료를 확인하세요. 단기 토큰은 1시간, 장기 토큰은 60일 유효하며 만료 전 갱신해야 합니다. 공개 프로필의 권한 부여는 90일 단위이며 장기 토큰 갱신으로 연장할 수 있습니다. 비공개 프로필은 권한 만료 시 재승인이 필요할 수 있습니다. 이 하네스는 토큰 자동 갱신을 하지 않습니다. [장기 토큰 안내](https://developers.facebook.com/documentation/threads/get-started/long-lived-tokens)를 참고해 안전하게 갱신하세요.
+
+Meta 대시보드 명칭과 절차는 변경될 수 있습니다. 앱 또는 토큰이 없다면 드라이런부터 가능합니다.
+
+## 2. 오라클 클라우드 서버 확인
+
+Oracle Cloud 콘솔에서 **Compute → Instances**로 이동해 실행 중인 인스턴스의 이미지/운영체제, 공인 IP 주소, 기본 사용자 이름과 SSH 접속 방식을 확인하세요. 최초 생성 시 등록한 SSH 개인 키가 필요합니다. 이 정보나 키를 채팅에 보내지 마세요. SSH 접근이 불가능하다면 인스턴스의 콘솔 연결 또는 Oracle 문서를 참고해 접근을 복구해야 합니다. 기존 서버의 사용자·방화벽·서비스를 임의로 변경하지 마세요.
+
+아래는 **systemd를 사용하는 Linux**, `sudo` 권한, `/usr/bin/node`에 Node.js 20 이상, Git과 GitHub 비공개 저장소 읽기 권한이 이미 준비된 경우의 예시입니다. 서버 OS를 확인하기 전에는 명령을 실행하지 마세요. OS에 맞는 공식 패키지로 Node와 Git을 설치하세요. 비공개 저장소는 서버에서 읽기 전용 배포 키나 적절한 GitHub 인증이 필요합니다. HTTPS 예시의 인증 설정은 별도로 해야 합니다.
+
+## 3. 서버에 설치
+
+```sh
+sudo useradd --system --create-home --shell /usr/sbin/nologin threads-harness
+sudo git clone https://github.com/julie9578/threads-openai-harness.git /opt/threads-openai-harness
+cd /opt/threads-openai-harness
+sudo mkdir -p data
+sudo cp profile.example.md data/profile.md
+sudo cp .env.example .env
+sudo chown -R threads-harness:threads-harness /opt/threads-openai-harness
+sudo chmod 700 data
+sudo chmod 600 .env data/profile.md
+sudo nano data/profile.md
+sudo nano .env
+```
+
+`data/profile.md`에 실제 작업 방식과 경험을 적습니다. 입력된 사실만 사용하도록 프롬프트가 구성되어 있지만 결과는 직접 검토해야 합니다. `.env`에는 아래 값을 입력합니다. systemd `EnvironmentFile` 형식이므로 `KEY=값` 한 줄씩 적고 `export`를 붙이지 않습니다.
+
+```ini
+OPENAI_API_KEY=본인의_OpenAI_API_키
+OPENAI_MODEL=gpt-4.1-mini
+THREADS_USER_ID=본인의_숫자_사용자_ID
+THREADS_ACCESS_TOKEN=본인의_Threads_토큰
+THREADS_API_VERSION=v1.0
+PUBLISH_ENABLED=false
+```
+
+OpenAI API 계정과 결제 설정이 필요하며 ChatGPT 구독과 별개일 수 있습니다. 모델은 본인 API 계정에서 사용할 수 있는 모델로 변경할 수 있습니다. Threads 관련 값은 드라이런에는 필요하지 않습니다.
+
+## 4. 테스트 및 예약 설정
+
+```sh
+cd /opt/threads-openai-harness
+node --test
+sudo cp deploy/threads-harness.service deploy/threads-harness.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl start threads-harness.service
+sudo journalctl -u threads-harness.service -n 50 --no-pager
+```
+
+위 서비스 수동 실행은 `.env`가 `false`면 드라이런입니다. 결과는 `data/state.json`과 systemd 로그에 저장되므로 서버 접근 권한을 신중히 관리하세요. 초안을 확인하고 토큰 설정을 마친 후 자동 게시에 동의한다면 `.env`에서 `PUBLISH_ENABLED=true`로 바꾸세요. 서비스 실행 때마다 환경 파일을 다시 읽습니다.
+
+```sh
+sudo systemctl enable --now threads-harness.timer
+systemctl list-timers threads-harness.timer --all
+sudo journalctl -u threads-harness.service -n 50 --no-pager
+```
+
+타이머는 서버 로컬 시간대와 상관없이 Asia/Seoul 기준입니다. 해당 systemd가 시간대가 포함된 `OnCalendar`를 지원해야 합니다. `systemd-analyze calendar 'Mon,Wed,Fri *-*-* 09:00:00 Asia/Seoul'`로 확인할 수 있습니다. 중단하려면 `sudo systemctl disable --now threads-harness.timer`를 실행하세요. 타이머가 활성화되어 있으면 드라이런도 매번 API를 호출합니다.
+
+## 5. 오류와 복구
+
+- 서비스 실패는 `sudo journalctl -u threads-harness.service -n 100 --no-pager`로 확인합니다. 현재 별도의 실패 알림은 없습니다. 토큰 만료와 디스크 공간, 예약 동작은 직접 모니터링해야 합니다.
+- `pending` 오류: 게시 요청이 성공했는지 불확실한 상태입니다. **먼저 Threads 계정에서 해당 글이 실제 게시됐는지 확인**하세요. `data/state.json`의 `pending`에 글, 날짜, 컨테이너 ID가 있습니다. 실제 게시됐다면 이 항목을 `history`에 `status: "published"`와 함께 추가하고 `pending`을 `null`로 바꾸세요. 게시되지 않은 것이 확인된 경우에만 `pending`을 `null`로 바꾸고 다음 실행을 허용하세요. JSON 편집 전 백업하고, 서비스가 실행 중이지 않은지 확인하세요. 결과를 확인할 수 없다면 자동 실행을 중단한 채 확인하세요.
+- `data/run.lock` 오류: 프로세스가 비정상 종료됐을 수 있습니다. 먼저 실행 중인 서비스가 없는지 확인하고 `pending` 복구가 필요한지 확인한 뒤 빈 잠금 디렉터리를 삭제하세요. 프로세스가 실행 중일 때는 삭제하면 안 됩니다.
+- 글이 너무 길면 게시하지 않고 실패합니다. 기존 출력이 UTF-8 500바이트 이하가 되도록 프롬프트나 자료를 조정한 뒤 다시 실행하세요. 이는 한글에 대해 보수적인 제한입니다.
+
+## 개발
+
+Node.js 20 이상에서 외부 패키지 설치 없이 `npm test`를 실행합니다. 테스트는 API를 모의 호출하며 실제 계정에 게시하지 않습니다. 실제 API 호환성과 서버 배포는 자격 증명과 서버 접근이 있어야 별도 확인할 수 있습니다.
