@@ -20,7 +20,7 @@ async function main() {
       config: {
         provider: process.env.AI_PROVIDER || 'gemini',
         apiKey: process.env.AI_PROVIDER === 'openai' ? process.env.OPENAI_API_KEY : process.env.GEMINI_API_KEY,
-        model: process.env.AI_PROVIDER === 'openai' ? (process.env.OPENAI_MODEL || 'gpt-4.1-mini') : (process.env.GEMINI_MODEL || 'gemini-2.5-flash'),
+        model: process.env.AI_PROVIDER === 'openai' ? (process.env.OPENAI_MODEL || 'gpt-4.1-mini') : (process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite'),
         userId: process.env.THREADS_USER_ID,
         token: process.env.THREADS_ACCESS_TOKEN,
         version: process.env.THREADS_API_VERSION || 'v1.0',

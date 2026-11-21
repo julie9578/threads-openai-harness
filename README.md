@@ -48,7 +48,7 @@ sudo nano .env
 ```ini
 AI_PROVIDER=gemini
 GEMINI_API_KEY=본인의_Gemini_API_키
-GEMINI_MODEL=gemini-2.5-flash
+GEMINI_MODEL=gemini-3.5-flash-lite
 OPENAI_API_KEY=
 OPENAI_MODEL=gpt-4.1-mini
 THREADS_USER_ID=본인의_숫자_사용자_ID
@@ -57,7 +57,7 @@ THREADS_API_VERSION=v1.0
 PUBLISH_ENABLED=false
 ```
 
-Google AI Studio에서 Gemini API 키를 발급합니다: [API 키 페이지](https://aistudio.google.com/apikey). 서버에는 `GEMINI_API_KEY`만 넣고 채팅이나 GitHub에 올리지 마세요. `gemini-2.5-flash`는 계정에서 무료 등급으로 제공되는지 확인해야 하며, 무료 등급은 Google의 데이터 사용 조건을 따릅니다. Threads 관련 값은 드라이런에는 필요하지 않습니다.
+Google AI Studio에서 Gemini API 키를 발급합니다: [API 키 페이지](https://aistudio.google.com/apikey). 서버에는 `GEMINI_API_KEY`만 넣고 채팅이나 GitHub에 올리지 마세요. 기본 모델은 `gemini-3.5-flash-lite`입니다. 무료 등급 제공 여부와 한도는 계정·지역·정책에 따라 달라질 수 있으며, 무료 등급은 Google의 데이터 사용 조건을 따릅니다. Threads 관련 값은 드라이런에는 필요하지 않습니다.
 
 ## 4. 테스트 및 예약 설정
 
