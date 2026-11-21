@@ -47,6 +47,20 @@ test('Gemini의 내부 생각 텍스트는 게시 글에서 제외한다', async
   assert.equal(await generateGeminiPost({ apiKey: 'x', model: 'x', profile: 'x', fetchImpl }), '게시 글');
 });
 
+test('Gemini 글이 길면 한 번만 짧게 다시 생성한다', async () => {
+  let calls = 0;
+  const fetchImpl = async () => response({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: ++calls === 1 ? '가'.repeat(167) : '짧은 글' }] } }] });
+  assert.equal(await generateGeminiPost({ apiKey: 'x', model: 'x', profile: 'x', fetchImpl }), '짧은 글');
+  assert.equal(calls, 2);
+});
+
+test('Gemini 글이 재작성 후에도 길면 게시하지 않는다', async () => {
+  let calls = 0;
+  const fetchImpl = async () => { calls++; return response({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '가'.repeat(167) }] } }] }); };
+  await assert.rejects(generateGeminiPost({ apiKey: 'x', model: 'x', profile: 'x', fetchImpl }), /안전한 길이/);
+  assert.equal(calls, 2);
+});
+
 test('드라이런은 게시하지 않고 초안을 저장한다', async t => {
   const dir = await tempDir(t);
   let calls = 0;

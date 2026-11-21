@@ -5,7 +5,7 @@ export const INSTRUCTIONS = `당신은 개인 브랜딩을 위한 한국어 Thre
 제공된 작업 참고 자료를 바탕으로 개발과 AI 도구 활용에 관한 주제를 스스로 하나 정하고 친근하고 자연스러운 글 하나를 작성하세요.
 참고 자료에 없는 개인 경험, 프로젝트, 성과, 수치, 인용을 사실처럼 만들어내지 마세요. 근거가 부족하면 일반적인 관점으로 쓰고 개인 경험이라고 주장하지 마세요.
 최근 작성한 글과 비슷한 주제나 문구를 피하세요. 과장, 광고 문구, 민감한 정보와 지어낸 링크를 피하세요.
-결과는 게시할 본문만 반환하세요. 제목, 설명, 따옴표, 마크다운 코드 블록은 쓰지 마세요. 이모지는 가급적 쓰지 말고 350자 이내로 작성하세요.`;
+결과는 게시할 본문만 반환하세요. 제목, 설명, 따옴표, 마크다운 코드 블록은 쓰지 마세요. 이모지는 쓰지 말고 공백과 줄바꿈을 포함해 한국어 기준 100자 이내로 작성하세요.`;
 
 function extractGeminiText(body) {
   const candidate = body?.candidates?.[0];
@@ -41,18 +41,25 @@ export async function generatePost({ apiKey, model, profile, recent = [], fetchI
 export async function generateGeminiPost({ apiKey, model, profile, recent = [], fetchImpl = fetch }) {
   if (!apiKey) throw new Error('GEMINI_API_KEY가 필요합니다.');
   if (!profile.trim()) throw new Error('작업 참고 자료가 비어 있습니다.');
-  const response = await fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
-    body: JSON.stringify({
-      system_instruction: { parts: [{ text: INSTRUCTIONS }] },
-      contents: [{ role: 'user', parts: [{ text: `작업 참고 자료:\n${profile}\n\n최근 글:\n${recent.join('\n---\n') || '(없음)'}` }] }],
-      generationConfig: { maxOutputTokens: 1024 },
-    }),
-    signal: AbortSignal.timeout(60000),
-  });
-  if (!response.ok) throw new Error(`Gemini 요청 실패 (HTTP ${response.status}). API 키와 무료 한도를 확인하세요.`);
-  return extractGeminiText(await response.json());
+  const input = `작업 참고 자료:\n${profile}\n\n최근 글:\n${recent.join('\n---\n') || '(없음)'}`;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const response = await fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
+      body: JSON.stringify({
+        system_instruction: { parts: [{ text: INSTRUCTIONS }] },
+        contents: [{ role: 'user', parts: [{ text: attempt ? `${input}\n\n앞선 글이 너무 길었습니다. 반드시 70자 이내로 다시 작성하세요.` : input }] }],
+        generationConfig: { maxOutputTokens: 1024 },
+      }),
+      signal: AbortSignal.timeout(60000),
+    });
+    if (!response.ok) throw new Error(`Gemini 요청 실패 (HTTP ${response.status}). API 키와 무료 한도를 확인하세요.`);
+    try { return extractGeminiText(await response.json()); }
+    catch (error) {
+      if (attempt === 0 && error.message.includes('안전한 길이')) continue;
+      throw error;
+    }
+  }
 }
 
 async function threadsRequest(url, token, params, fetchImpl) {
