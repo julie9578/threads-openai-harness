@@ -61,6 +61,29 @@ test('Gemini 글이 재작성 후에도 길면 게시하지 않는다', async ()
   assert.equal(calls, 2);
 });
 
+test('Gemini의 일시적인 서버 오류는 제한적으로 재시도한다', async () => {
+  let calls = 0;
+  const waits = [];
+  const fetchImpl = async () => ++calls < 3 ? { ok: false, status: 503 } : gemini();
+  assert.equal(await generateGeminiPost({ apiKey: 'x', model: 'x', profile: 'x', fetchImpl, sleep: async ms => waits.push(ms) }), '개발하면서 배운 점을 나눕니다.');
+  assert.equal(calls, 3);
+  assert.deepEqual(waits, [5000, 10000]);
+});
+
+test('Gemini 오류가 지속되면 세 번만 요청하고 실패한다', async () => {
+  let calls = 0;
+  const fetchImpl = async () => { calls++; return { ok: false, status: 500 }; };
+  await assert.rejects(generateGeminiPost({ apiKey: 'x', model: 'x', profile: 'x', fetchImpl, sleep: async () => {} }), /HTTP 500/);
+  assert.equal(calls, 3);
+});
+
+test('Gemini 인증과 한도 오류는 재시도하지 않는다', async () => {
+  let calls = 0;
+  const fetchImpl = async () => { calls++; return { ok: false, status: 429 }; };
+  await assert.rejects(generateGeminiPost({ apiKey: 'x', model: 'x', profile: 'x', fetchImpl, sleep: async () => {} }), /HTTP 429/);
+  assert.equal(calls, 1);
+});
+
 test('드라이런은 게시하지 않고 초안을 저장한다', async t => {
   const dir = await tempDir(t);
   let calls = 0;

@@ -39,21 +39,26 @@ export async function generatePost({ apiKey, model, profile, recent = [], fetchI
   return validateText(text);
 }
 
-export async function generateGeminiPost({ apiKey, model, profile, recent = [], fetchImpl = fetch }) {
+export async function generateGeminiPost({ apiKey, model, profile, recent = [], fetchImpl = fetch, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
   if (!apiKey) throw new Error('GEMINI_API_KEY가 필요합니다.');
   if (!profile.trim()) throw new Error('작업 참고 자료가 비어 있습니다.');
   const input = `작업 참고 자료:\n${profile}\n\n최근 글:\n${recent.join('\n---\n') || '(없음)'}`;
   for (let attempt = 0; attempt < 2; attempt++) {
-    const response = await fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
-      body: JSON.stringify({
-        system_instruction: { parts: [{ text: INSTRUCTIONS }] },
-        contents: [{ role: 'user', parts: [{ text: attempt ? `${input}\n\n앞선 글이 너무 길었습니다. 반드시 70자 이내로 다시 작성하세요.` : input }] }],
-        generationConfig: { maxOutputTokens: 1024 },
-      }),
-      signal: AbortSignal.timeout(60000),
-    });
+    let response;
+    for (let retry = 0; retry < 3; retry++) {
+      response = await fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
+        body: JSON.stringify({
+          system_instruction: { parts: [{ text: INSTRUCTIONS }] },
+          contents: [{ role: 'user', parts: [{ text: attempt ? `${input}\n\n앞선 글이 너무 길었습니다. 반드시 70자 이내로 다시 작성하세요.` : input }] }],
+          generationConfig: { maxOutputTokens: 1024 },
+        }),
+        signal: AbortSignal.timeout(60000),
+      });
+      if (![500, 502, 503, 504].includes(response.status) || retry === 2) break;
+      await sleep((retry + 1) * 5000);
+    }
     if (!response.ok) throw new Error(`Gemini 요청 실패 (HTTP ${response.status}). API 키와 무료 한도를 확인하세요.`);
     try { return extractGeminiText(await response.json()); }
     catch (error) {
