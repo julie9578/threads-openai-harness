@@ -39,6 +39,12 @@ test('Gemini 요청에 API 키 헤더와 지침을 넣고 응답을 추출한다
   assert.match(request.url, /models\/gemini-2\.5-flash:generateContent$/);
   assert.equal(request.options?.headers?.['x-goog-api-key'] ?? request.headers['x-goog-api-key'], 'key');
   assert.match(request.body, /내 작업/);
+  assert.equal(JSON.parse(request.body).generationConfig.temperature, undefined);
+});
+
+test('Gemini의 내부 생각 텍스트는 게시 글에서 제외한다', async () => {
+  const fetchImpl = async () => response({ candidates: [{ finishReason: 'STOP', content: { parts: [{ thought: true, text: '내부 생각' }, { text: '게시 글' }] } }] });
+  assert.equal(await generateGeminiPost({ apiKey: 'x', model: 'x', profile: 'x', fetchImpl }), '게시 글');
 });
 
 test('드라이런은 게시하지 않고 초안을 저장한다', async t => {

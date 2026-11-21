@@ -10,7 +10,7 @@ export const INSTRUCTIONS = `당신은 개인 브랜딩을 위한 한국어 Thre
 function extractGeminiText(body) {
   const candidate = body?.candidates?.[0];
   if (!candidate || candidate.finishReason !== 'STOP') throw new Error('Gemini 응답이 완료되지 않았습니다.');
-  const text = (candidate.content?.parts || []).filter(part => typeof part.text === 'string').map(part => part.text).join('');
+  const text = (candidate.content?.parts || []).filter(part => !part.thought && typeof part.text === 'string').map(part => part.text).join('');
   return validateText(text);
 }
 
@@ -47,7 +47,7 @@ export async function generateGeminiPost({ apiKey, model, profile, recent = [], 
     body: JSON.stringify({
       system_instruction: { parts: [{ text: INSTRUCTIONS }] },
       contents: [{ role: 'user', parts: [{ text: `작업 참고 자료:\n${profile}\n\n최근 글:\n${recent.join('\n---\n') || '(없음)'}` }] }],
-      generationConfig: { temperature: 0.8, maxOutputTokens: 350 },
+      generationConfig: { maxOutputTokens: 1024 },
     }),
     signal: AbortSignal.timeout(60000),
   });
