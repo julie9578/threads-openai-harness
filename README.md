@@ -11,7 +11,11 @@
 - 텍스트 게시물과 번호가 붙은 답글 체인을 지원합니다. 이미지, 미리 예약한 여러 개의 글 큐, 관리자 화면은 지원하지 않습니다. 매 실행마다 글을 새로 생성합니다. `data/profile.md`는 반복 참고하는 자료이며 항목별로 소비하지 않습니다.
 - 실행 시간은 서버 타이머가 결정합니다. 서버가 꺼져 있던 실행은 놓치며, 서버 복구 후 자동으로 보충 게시하지 않습니다. 서버가 항상 켜져 있는지, 디스크·네트워크·토큰 상태를 관리하세요.
 - 중복 방지는 **한 서버의 동일한 `data` 디렉터리**에만 적용됩니다. 별도 서버/계정에서 동시에 실행하지 마세요. 한국 날짜당 게시 체인 1개로 제한합니다. 중복·누락을 완전히 방지할 수는 없습니다.
-- 게시 결과가 불확실하면 자동 재시도를 중단합니다. 아래 복구 절차를 따르세요. Git 저장소에는 API 키, 프로필, 게시 이력이 포함되지 않습니다.
+- 게시 결과가 불확실하면 자동 재시도를 중단합니다. Git 저장소에는 API 키, 프로필, SQLite DB와 게시 이력이 포함되지 않습니다.
+- 초안과 게시 상태는 서버의 `/opt/threads-openai-harness/data/threads.sqlite3`에 저장합니다. 기존 `/opt/threads-openai-harness/data/state.json`은 최초 실행 때 DB로 옮기고 `/opt/threads-openai-harness/data/state.json.migrated` 백업으로 보존합니다. DB의 `posts`는 체인 단위로 글·날짜·상태와 전체 원본을, `pending`은 불확실한 게시 진행 상태를 저장합니다. 초안 확인 UI는 아직 제공하지 않습니다.
+- 서버 장애에 대비한 외부 백업은 아직 구성하지 않았습니다. 운영 중인 SQLite 파일과 WAL을 개별 복사하지 말고 SQLite 백업 API를 사용해 보호된 위치로 백업하세요. 백업을 Git에 추가하지 마세요.
+- 초안과 게시 상태는 서버의 `/opt/threads-openai-harness/data/threads.sqlite3`에 저장합니다. 기존 `/opt/threads-openai-harness/data/state.json`은 최초 실행 때 DB로 옮기고 `/opt/threads-openai-harness/data/state.json.migrated` 백업으로 보존합니다. DB의 `posts`는 체인 단위로 글·날짜·상태와 전체 원본을, `pending`은 불확실한 게시 진행 상태를 저장합니다. 초안 확인 UI는 아직 제공하지 않습니다.
+- 서버 장애에 대비한 외부 백업은 아직 구성하지 않았습니다. 운영 중인 SQLite 파일과 WAL을 개별 복사하지 말고 SQLite 백업 API를 사용해 보호된 위치로 백업하세요. 백업을 Git에 추가하지 마세요.
 
 ## 1. Threads API 준비 상태 확인
 
@@ -26,7 +30,7 @@ Meta 대시보드 명칭과 절차는 변경될 수 있습니다. 앱 또는 토
 
 Oracle Cloud 콘솔에서 **Compute → Instances**로 이동해 실행 중인 인스턴스의 이미지/운영체제, 공인 IP 주소, 기본 사용자 이름과 SSH 접속 방식을 확인하세요. 최초 생성 시 등록한 SSH 개인 키가 필요합니다. 이 정보나 키를 채팅에 보내지 마세요. SSH 접근이 불가능하다면 인스턴스의 콘솔 연결 또는 Oracle 문서를 참고해 접근을 복구해야 합니다. 기존 서버의 사용자·방화벽·서비스를 임의로 변경하지 마세요.
 
-아래는 **systemd를 사용하는 Linux**, `sudo` 권한, `/usr/bin/node`에 Node.js 20 이상, Git과 GitHub 비공개 저장소 읽기 권한이 이미 준비된 경우의 예시입니다. 서버 OS를 확인하기 전에는 명령을 실행하지 마세요. OS에 맞는 공식 패키지로 Node와 Git을 설치하세요. 비공개 저장소는 서버에서 읽기 전용 배포 키나 적절한 GitHub 인증이 필요합니다. HTTPS 예시의 인증 설정은 별도로 해야 합니다.
+아래는 **systemd를 사용하는 Linux**, `sudo` 권한, `/usr/bin/node`에 Node.js 20 이상, Python 3의 표준 `sqlite3` 모듈, Git과 GitHub 비공개 저장소 읽기 권한이 이미 준비된 경우의 예시입니다. 서버 OS를 확인하기 전에는 명령을 실행하지 마세요. OS에 맞는 공식 패키지로 Node와 Git을 설치하세요. 비공개 저장소는 서버에서 읽기 전용 배포 키나 적절한 GitHub 인증이 필요합니다. HTTPS 예시의 인증 설정은 별도로 해야 합니다.
 
 ## 3. 서버에 설치
 
@@ -71,7 +75,7 @@ sudo systemctl start threads-harness.service
 sudo journalctl -u threads-harness.service -n 50 --no-pager
 ```
 
-위 서비스 수동 실행은 `/etc/threads-harness.env`의 `PUBLISH_ENABLED=false`면 드라이런입니다. 결과는 `data/state.json`과 systemd 로그에 저장되므로 서버 접근 권한을 신중히 관리하세요. 초안을 확인하고 토큰 설정을 마친 후 자동 게시를 **수락**한다면 환경 파일에서 `PUBLISH_ENABLED=true`로 바꾸세요. 이 값은 승인 프롬프트가 아니라 자동 게시에 대한 운영자의 명시적 동의이며, true이면 생성된 체인을 별도 확인 없이 게시합니다. 서비스 실행 때마다 환경 파일을 다시 읽습니다.
+위 서비스 수동 실행은 `/etc/threads-harness.env`의 `PUBLISH_ENABLED=false`면 드라이런입니다. 결과는 `/opt/threads-openai-harness/data/threads.sqlite3`과 systemd 로그에 저장되므로 서버 접근 권한을 신중히 관리하세요. 초안을 확인하고 토큰 설정을 마친 후 자동 게시를 **수락**한다면 환경 파일에서 `PUBLISH_ENABLED=true`로 바꾸세요. 이 값은 승인 프롬프트가 아니라 자동 게시에 대한 운영자의 명시적 동의이며, true이면 생성된 체인을 별도 확인 없이 게시합니다. 서비스 실행 때마다 환경 파일을 다시 읽습니다.
 
 ```sh
 sudo systemctl enable --now threads-harness.timer
@@ -84,12 +88,10 @@ sudo journalctl -u threads-harness.service -n 50 --no-pager
 ## 5. 오류와 복구
 
 - 서비스 실패는 `sudo journalctl -u threads-harness.service -n 100 --no-pager`로 확인합니다. 현재 별도의 실패 알림은 없습니다. 토큰 만료와 디스크 공간, 예약 동작은 직접 모니터링해야 합니다.
-- `pending` 오류: 자동 실행을 중단하고 서비스가 실행 중이지 않은지 확인한 뒤 `data/state.json`을 백업하세요. 체인 `pending`은 `date`, `text`, `posts`, `containerId`, `ids`, `next`, `startedAt`를 담습니다. `ids`는 확인된 게시물 ID, `next`는 다음 게시물의 0부터 시작하는 인덱스입니다. 각 게시 성공 후 `containerId`는 `null`이 되고 `next`가 증가합니다. `containerId`가 null이 아니면 `posts[next]`의 게시 결과가 불확실하므로 **Threads에서 해당 글과 ID를 확인**하세요. null이면 `ids`는 확인된 게시물이고 다음 부분은 아직 게시되지 않았습니다. 답글 컨테이너 생성 실패를 포함해 체인 전체가 끝날 때까지 pending이 남으며 자동으로 이어서 게시하지 않습니다.
-  - 실제 게시된 부분이 하나라도 있다면 확인된 ID와 글을 `history`에 `date`, `status: "published"`, `text`, `posts`, `id`(첫 게시물 ID), `ids`로 기록한 다음에만 `pending`을 `null`로 바꾸세요. 일부만 게시된 경우 실제 확인된 부분과 ID만 기록하세요. 이 기록이 같은 날 새 체인의 중복 게시를 막습니다. **부분 체인을 기록하지 않고 pending을 지워 같은 날 재실행하지 마세요.**
-  - 실제 게시된 부분이 없다는 사실이 확인된 경우에만 기록 없이 `pending`을 `null`로 바꿀 수 있습니다. 결과를 확인할 수 없다면 자동 실행을 중단한 채 수동으로 대조하세요. 이전 단일 글 형식의 `pending`에는 `posts`, `ids`, `next`가 없을 수 있습니다. 그 경우 기존 `date`, `text`, `containerId`로 Threads를 확인하고 게시됐다면 해당 `date`, `text`, `status: "published"`와 확인한 `id`를 이력에 기록한 후 정리하세요.
+- `pending` 오류: 자동 실행을 중단하고 서비스가 실행 중이지 않은지 확인하세요. `/opt/threads-openai-harness/data/threads.sqlite3`을 SQLite 백업 API로 백업하고 `pending.record_json`의 글·컨테이너 ID·확인된 게시물 ID를 Threads에서 대조하세요. `ids`는 확인된 게시물 ID, `next`는 다음 게시물의 인덱스입니다. 일부라도 게시됐다면 확인된 부분을 `posts`의 published 이력에 트랜잭션으로 기록한 뒤에만 `pending`을 정리해야 합니다. 결과가 불확실하면 자동 실행을 중단한 채 전문가의 도움을 받아 복구하세요. 현재 복구 전용 도구는 제공하지 않습니다.
 - `data/run.lock` 오류: 프로세스가 비정상 종료됐을 수 있습니다. 먼저 실행 중인 서비스가 없는지 확인하고 `pending` 복구가 필요한지 확인한 뒤 빈 잠금 디렉터리를 삭제하세요. 프로세스가 실행 중일 때는 삭제하면 안 됩니다.
 - 글이 너무 길면 게시하지 않고 실패합니다. 기존 출력이 UTF-8 500바이트 이하가 되도록 프롬프트나 자료를 조정한 뒤 다시 실행하세요. 이는 한글에 대해 보수적인 제한입니다.
 
 ## 개발
 
-Node.js 20 이상에서 외부 패키지 설치 없이 `node --test`를 실행합니다. 테스트는 API를 모의 호출하며 실제 계정에 게시하지 않습니다. 실제 API 호환성과 서버 배포는 자격 증명과 서버 접근이 있어야 별도 확인할 수 있습니다.
+Node.js 20 이상과 Python 3(표준 `sqlite3` 모듈 필요)에서 외부 패키지 설치 없이 `node --test`를 실행합니다. Windows에서 Python 실행 파일이 `python`이 아니면 `PYTHON` 환경 변수에 절대 경로를 지정하세요. 테스트는 API를 모의 호출하며 실제 계정에 게시하지 않습니다.

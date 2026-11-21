@@ -1,5 +1,4 @@
-import { mkdir, readFile, writeFile, rename } from 'node:fs/promises';
-import path from 'node:path';
+import { loadSqliteState, saveSqliteState } from './store.js';
 
 export const INSTRUCTIONS = `당신은 개인 브랜딩을 위한 한국어 Threads 글쓰기 도우미입니다.
 제공된 작업 참고 자료를 바탕으로 Cline으로 개발 작업을 지시하거나 개발 개념을 질문하며 배운 내용을 우선 다루세요. 참고 자료에 새로운 내용이 부족하거나 최근 글이 개발 지식보다는 Cline 사용법에 치우쳤다면 일반적인 개발·AI 개념과 활용 주제로 보완하세요. 특정 도구 홍보보다 학습에 도움이 되는 내용을 우선하세요.
@@ -115,16 +114,11 @@ export async function publishContainer({ userId, token, version, containerId, fe
 }
 
 export async function loadState(dir) {
-  try { return JSON.parse(await readFile(path.join(dir, 'state.json'), 'utf8')); }
-  catch (error) { if (error.code === 'ENOENT') return { history: [], pending: null }; throw error; }
+  return loadSqliteState(dir);
 }
 
 export async function saveState(dir, state) {
-  await mkdir(dir, { recursive: true });
-  const target = path.join(dir, 'state.json');
-  const temp = path.join(dir, `state.${process.pid}.tmp`);
-  await writeFile(temp, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
-  await rename(temp, target);
+  await saveSqliteState(dir, state);
 }
 
 export async function run({ config, profile, dir, fetchImpl = fetch, now = new Date() }) {

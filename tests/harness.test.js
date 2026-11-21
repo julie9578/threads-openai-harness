@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { generateGeminiPost, generatePost, loadState, run, validateText, validateThreadParts } from '../src/harness.js';
+import { generateGeminiPost, generatePost, loadState, saveState, run, validateText, validateThreadParts } from '../src/harness.js';
 
 const config = { openaiKey: 'key', model: 'model', userId: '123', token: 'token', version: 'v1.0', publish: false };
 const response = body => ({ ok: true, status: 200, json: async () => body });
@@ -138,7 +138,7 @@ test('게시 결과 불확실 시 pending을 보존하고 자동 재시도를 �
   assert.equal((await loadState(dir)).pending.containerId, '100');
   await assert.rejects(run({ config: published, profile: '개발 작업', dir, now: date, fetchImpl }), /불확실/);
   assert.equal(calls, 3);
-  assert.ok((await readFile(path.join(dir, 'state.json'), 'utf8')).includes('100'));
+  assert.equal((await readFile(path.join(dir, 'threads.sqlite3'))).subarray(0, 16).toString(), 'SQLite format 3\0');
 });
 
 test('미완료 OpenAI 응답을 거부한다', async () => {
@@ -244,13 +244,46 @@ test('이전 단일 글 이력은 최근 글로 사용하고 같은 날 게시�
   assert.match(request.body, /이전 단일 글/);
   assert.deepEqual((await loadState(dir)).history[0], history[0]);
   history[0].date = '2026-11-23';
-  await writeFile(path.join(dir, 'state.json'), JSON.stringify({ history, pending: null }));
+  await saveState(dir, { history, pending: null });
   await assert.rejects(run({ config: { ...config, publish: true }, profile: '자료', dir, now: date, fetchImpl: () => { throw new Error('should not request'); } }), /이미 게시/);
 });
 
-test('구형 pending과 손상된 상태는 네트워크 요청 전에 차단한다', async t => {
+test('기존 JSON의 초안과 미완료 게시를 SQLite로 옮기고 백업한다', async t => {
   const dir = await tempDir(t);
+  const old = { history: [{ date: '2026-11-22', status: 'draft', text: '이전 초안' }], pending: { date: '2026-11-23', text: '불확실한 글', containerId: '123' } };
+  await writeFile(path.join(dir, 'state.json'), JSON.stringify(old));
+  assert.deepEqual(await loadState(dir), old);
+  assert.deepEqual(JSON.parse(await readFile(path.join(dir, 'state.json.migrated'), 'utf8')), old);
+  await assert.rejects(readFile(path.join(dir, 'state.json')), { code: 'ENOENT' });
+  await assert.rejects(run({ config, profile: '자료', dir, fetchImpl: () => { throw new Error('unexpected network'); } }), /불확실/);
+});
+
+test('SQLite 저장 실패 시 기존 상태를 트랜잭션으로 보존한다', async t => {
+  const dir = await tempDir(t);
+  const initial = { history: [{ date: '2026-11-22', status: 'draft', text: '기존 초안' }], pending: null };
+  await saveState(dir, initial);
+  await assert.rejects(saveState(dir, { history: [{ date: '2026-11-22', status: 'invalid', text: '오류' }], pending: null }));
+  assert.deepEqual(await loadState(dir), initial);
+});
+
+test('서로 다른 SQLite 및 JSON 상태가 함께 있으면 JSON을 삭제하지 않고 중단한다', async t => {
+  const dir = await tempDir(t);
+  await saveState(dir, { history: [{ date: '2026-11-22', status: 'draft', text: 'DB 초안' }], pending: null });
+  const legacy = { history: [{ date: '2026-11-22', status: 'draft', text: 'JSON 초안' }], pending: null };
+  await writeFile(path.join(dir, 'state.json'), JSON.stringify(legacy));
+  await assert.rejects(loadState(dir), /모두 존재/);
+  assert.deepEqual(JSON.parse(await readFile(path.join(dir, 'state.json'), 'utf8')), legacy);
+});
+
+test('마이그레이션 백업만 남고 DB가 없으면 새 빈 DB를 만들지 않는다', async t => {
+  const dir = await tempDir(t);
+  await writeFile(path.join(dir, 'state.json.migrated'), '{}');
+  await assert.rejects(loadState(dir), /DB가 없습니다/);
+});
+
+test('구형 pending과 손상된 상태는 네트워크 요청 전에 차단한다', async t => {
   for (const state of [{ history: [], pending: { date: '2026-11-22', text: '이전 글', containerId: '123' } }, { history: [] }, { history: [null], pending: null }, { history: 'invalid', pending: null }]) {
+    const dir = await tempDir(t);
     await writeFile(path.join(dir, 'state.json'), JSON.stringify(state));
     await assert.rejects(run({ config: { ...config, publish: true }, profile: '자료', dir, now: date, fetchImpl: () => { throw new Error('unexpected network call'); } }), /불확실|상태 파일/);
   }
