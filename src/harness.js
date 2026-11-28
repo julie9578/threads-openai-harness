@@ -7,7 +7,7 @@ export const INSTRUCTIONS = `당신은 개인 브랜딩을 위한 한국어 Thre
 참고 자료에 없는 개인 경험, 프로젝트, 성과, 수치, 인용을 사실처럼 만들어내지 마세요. 근거가 부족하면 일반적인 관점으로 쓰고 개인 경험이라고 주장하지 마세요.
 실제로 한 일처럼 보이는 1인칭 경험담이나 성과를 쓰지 마세요. 모든 글은 일반적인 관찰, 질문, 아이디어로 작성하세요.
 최근 작성한 글과 비슷한 주제나 문구를 피하세요. 과장, 광고 문구, 민감한 정보와 지어낸 링크를 피하세요.
-결과는 반드시 JSON 객체 {"parts":["...","..."]} 하나만 반환하세요. parts는 보통 게시물 1개이고, 꼭 필요할 때만 2~3개입니다. 번호는 붙이지 마세요. 각 게시물은 공백과 줄 바꿈을 포함해 450자 이내로 쓰세요. 읽기 쉽게 문단 사이에 줄 바꿈을 넣어도 됩니다. 각 게시물은 설명하는 안전한 기본 어조를 사용하고, 제공 자료에 없는 경험을 1인칭으로 주장하지 마세요. 제목, 설명, 마크다운 코드 블록, 이모지는 쓰지 마세요.`;
+결과는 반드시 JSON 객체 {"parts":["...","..."],"summary":"..."} 하나만 반환하세요. parts는 보통 게시물 1개이고, 꼭 필요할 때만 2~3개입니다. 번호는 붙이지 마세요. 각 게시물은 공백과 줄 바꿈을 포함해 450자 이내로 쓰세요. summary는 parts 내용의 핵심만 한두 문장(100자 이내)으로 정리한 요약이며 마지막 댓글로 게시됩니다. 새로운 정보를 더하지 말고 번호나 "요약" 같은 머리말은 붙이지 마세요. parts 전체가 200자 미만으로 짧으면 요약이 필요 없으므로 summary는 빈 문자열("")로 두세요. 읽기 쉽게 문단 사이에 줄 바꿈을 넣어도 됩니다. 각 게시물은 설명하는 안전한 기본 어조를 사용하고, 제공 자료에 없는 경험을 1인칭으로 주장하지 마세요. 제목, 설명, 마크다운 코드 블록, 이모지는 쓰지 마세요.`;
 
 function extractGeminiText(body) {
   const candidate = body?.candidates?.[0];
@@ -19,6 +19,8 @@ function extractGeminiText(body) {
 // Threads allows 500 characters per post, but counts each emoji by its UTF-8 byte length.
 export const MAX_POST_LENGTH = 500;
 export const MAX_PARTS = 3;
+export const MAX_SUMMARY_LENGTH = 150;
+export const MIN_BODY_FOR_SUMMARY = 200;
 
 export function threadsLength(text) {
   let length = 0;
@@ -53,6 +55,21 @@ export function validateThreadParts(value) {
   });
 }
 
+// The summary is posted last, as a reply, so it is returned as the final element after the numbered parts.
+// A short post (under MIN_BODY_FOR_SUMMARY characters in total) is not worth summarizing, so the summary is dropped.
+export function validateThread(value) {
+  let data = value;
+  if (typeof value === 'string') {
+    try { data = JSON.parse(value); } catch { throw new Error('생성 결과가 올바른 JSON이 아닙니다.'); }
+  }
+  const posts = validateThreadParts(data);
+  if (posts.reduce((sum, post) => sum + threadsLength(post), 0) < MIN_BODY_FOR_SUMMARY) return posts;
+  const summary = typeof data.summary === 'string' ? data.summary.replace(/^\s*(요약|정리)\s*[:：\n]\s*/, '').trim() : '';
+  if (!summary) throw new Error('생성 결과에 summary가 없습니다.');
+  if (threadsLength(summary) > MAX_SUMMARY_LENGTH) throw new Error(`summary가 ${MAX_SUMMARY_LENGTH}자를 초과했습니다.`);
+  return [...posts, `요약\n${summary}`];
+}
+
 // Character-bigram Jaccard similarity, ignoring "1/3" numbering and whitespace.
 // Measured on real posts: different topics ~0.05, same topic from another angle ~0.2, near-copies 0.6+.
 export const MAX_SIMILARITY = 0.3;
@@ -85,14 +102,14 @@ export async function generatePost({ apiKey, model, profile, recent = [], fetchI
   const response = await fetchImpl('https://api.openai.com/v1/responses', {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` },
-    body: JSON.stringify({ model, instructions: INSTRUCTIONS, input: buildInput(profile, recent), text: { format: { type: 'json_schema', name: 'thread', strict: true, schema: { type: 'object', properties: { parts: { type: 'array', items: { type: 'string' } } }, required: ['parts'], additionalProperties: false } } } }),
+    body: JSON.stringify({ model, instructions: INSTRUCTIONS, input: buildInput(profile, recent), text: { format: { type: 'json_schema', name: 'thread', strict: true, schema: { type: 'object', properties: { parts: { type: 'array', items: { type: 'string' } }, summary: { type: 'string' } }, required: ['parts', 'summary'], additionalProperties: false } } } }),
     signal: AbortSignal.timeout(60000),
   });
   if (!response.ok) throw new Error(`OpenAI 요청 실패 (HTTP ${response.status}). API 설정을 확인하세요.`);
   const body = await response.json();
   if (body.status !== 'completed') throw new Error('OpenAI 응답이 완료되지 않았습니다.');
   const text = (body.output || []).filter(item => item.type === 'message').flatMap(item => item.content || []).filter(item => item.type === 'output_text').map(item => item.text).join('');
-  return rejectRepeats(validateThreadParts(text), recent);
+  return rejectRepeats(validateThread(text), recent);
 }
 
 export async function generateGeminiPost({ apiKey, model, profile, recent = [], fetchImpl = fetch, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
@@ -108,8 +125,8 @@ export async function generateGeminiPost({ apiKey, model, profile, recent = [], 
         headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
         body: JSON.stringify({
           system_instruction: { parts: [{ text: INSTRUCTIONS }] },
-          contents: [{ role: 'user', parts: [{ text: attempt ? `${input}\n\n앞선 응답이 올바르지 않았습니다(${problem}). 번호 없이 게시물 1개(꼭 필요하면 2~3개), 각 450자 이내로 JSON parts 배열에 다시 작성하세요.` : input }] }],
-          generationConfig: { maxOutputTokens: 2048, responseMimeType: 'application/json', responseSchema: { type: 'OBJECT', properties: { parts: { type: 'ARRAY', items: { type: 'STRING' } } }, required: ['parts'] } },
+          contents: [{ role: 'user', parts: [{ text: attempt ? `${input}\n\n앞선 응답이 올바르지 않았습니다(${problem}). 번호 없이 게시물 1개(꼭 필요하면 2~3개), 각 450자 이내로 JSON parts 배열에, 한두 문장 요약은 summary에 다시 작성하세요.` : input }] }],
+          generationConfig: { maxOutputTokens: 2048, responseMimeType: 'application/json', responseSchema: { type: 'OBJECT', properties: { parts: { type: 'ARRAY', items: { type: 'STRING' } }, summary: { type: 'STRING' } }, required: ['parts', 'summary'] } },
         }),
         signal: AbortSignal.timeout(60000),
       });
@@ -117,10 +134,10 @@ export async function generateGeminiPost({ apiKey, model, profile, recent = [], 
       await sleep((retry + 1) * 5000);
     }
     if (!response.ok) throw new Error(`Gemini 요청 실패 (HTTP ${response.status}). API 키와 무료 한도를 확인하세요.`);
-    try { return rejectRepeats(validateThreadParts(extractGeminiText(await response.json())), recent); }
+    try { return rejectRepeats(validateThread(extractGeminiText(await response.json())), recent); }
     catch (error) {
       problem = error.message;
-      if (attempt === 0 && (error.message.includes('JSON') || error.message.includes('parts'))) continue;
+      if (attempt === 0 && (error.message.includes('JSON') || error.message.includes('parts') || error.message.includes('summary'))) continue;
       throw error;
     }
   }
@@ -187,7 +204,7 @@ export async function run({ config, profile, dir, fetchImpl = fetch, now = new D
   if (config.publish && state.history.some(item => item.date === date && item.status === 'published')) throw new Error('오늘 이미 게시했습니다.');
   const generate = config.provider === 'gemini' ? generateGeminiPost : generatePost;
   const generated = await generate({ apiKey: config.apiKey || config.openaiKey, model: config.model, profile, recent: state.history.slice(-10).map(item => item.text), fetchImpl });
-  if (!Array.isArray(generated) || generated.length < 1 || generated.length > MAX_PARTS) throw new Error(`게시 글은 1~${MAX_PARTS}개여야 합니다.`);
+  if (!Array.isArray(generated) || generated.length < 1 || generated.length > MAX_PARTS + 1) throw new Error(`게시 글은 요약 댓글을 포함해 1~${MAX_PARTS + 1}개여야 합니다.`);
   const posts = generated;
   posts.forEach(validateText);
   const text = posts.join('\n\n');

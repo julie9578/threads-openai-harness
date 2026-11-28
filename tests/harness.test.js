@@ -3,11 +3,14 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { generateGeminiPost, generatePost, loadState, rejectRepeats, saveState, run, similarity, validateText, validateThreadParts } from '../src/harness.js';
+import { generateGeminiPost, generatePost, loadState, rejectRepeats, saveState, run, similarity, validateText, validateThread, validateThreadParts, MIN_BODY_FOR_SUMMARY } from '../src/harness.js';
 
 const config = { openaiKey: 'key', model: 'model', userId: '123', token: 'token', version: 'v1.0', publish: false };
 const response = body => ({ ok: true, status: 200, json: async () => body });
-const thread = { parts: ['첫 번째 관찰입니다.', '다음으로 적용할 질문입니다.'] };
+// Bodies must total 200+ characters, otherwise the summary is intentionally omitted.
+const pad = ' 구체적인 설명을 덧붙입니다.'.repeat(8);
+const thread = { parts: [`첫 번째 관찰입니다.${pad}`, `다음으로 적용할 질문입니다.${pad}`], summary: '핵심 정리입니다.' };
+const threadPosts = [`1/2\n첫 번째 관찰입니다.${pad}`, `2/2\n다음으로 적용할 질문입니다.${pad}`, '요약\n핵심 정리입니다.'];
 const openai = () => response({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify(thread) }] }] });
 const noSleep = async () => {};
 const gemini = () => response({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(thread) }] } }] });
@@ -28,7 +31,8 @@ test('텍스트 길이와 빈 문자열을 검증한다', () => {
 });
 
 test('thread parts를 번호 매기고 malformed/count를 거부하며 모델이 붙인 번호는 떼고 다시 매긴다', () => {
-  assert.deepEqual(validateThreadParts(thread), ['1/2\n첫 번째 관찰입니다.', '2/2\n다음으로 적용할 질문입니다.']);
+  assert.deepEqual(validateThreadParts(thread), threadPosts.slice(0, 2));
+  assert.deepEqual(validateThread(thread), threadPosts);
   assert.deepEqual(validateThreadParts({ parts: ['1/4 이미 번호', ' 2 / 4 둘'] }), ['1/2\n이미 번호', '2/2\n둘']);
   assert.deepEqual(validateThreadParts({ parts: [' 하나로 충분한 글 '] }), ['하나로 충분한 글']);
   assert.deepEqual(validateThreadParts({ parts: ['1/1 번호 붙은 한 글'] }), ['번호 붙은 한 글']);
@@ -39,7 +43,7 @@ test('thread parts를 번호 매기고 malformed/count를 거부하며 모델이
 test('OpenAI 요청에 자료와 최근 글을 넣고 응답을 추출한다', async () => {
   let request;
   const text = await generatePost({ apiKey: 'key', model: 'model', profile: '내 작업', recent: ['이전 글'], fetchImpl: async (url, options) => { request = { url, ...options }; return openai(); } });
-  assert.deepEqual(text, ['1/2\n첫 번째 관찰입니다.', '2/2\n다음으로 적용할 질문입니다.']);
+  assert.deepEqual(text, threadPosts);
   assert.equal(request.url, 'https://api.openai.com/v1/responses');
   assert.match(request.body, /내 작업/);
   assert.match(request.body, /이전 글/);
@@ -48,7 +52,7 @@ test('OpenAI 요청에 자료와 최근 글을 넣고 응답을 추출한다', a
 test('Gemini 요청에 API 키 헤더와 지침을 넣고 응답을 추출한다', async () => {
   let request;
   const text = await generateGeminiPost({ apiKey: 'key', model: 'gemini-2.5-flash', profile: '내 작업', recent: ['이전 글'], fetchImpl: async (url, options) => { request = { url, ...options }; return gemini(); } });
-  assert.deepEqual(text, ['1/2\n첫 번째 관찰입니다.', '2/2\n다음으로 적용할 질문입니다.']);
+  assert.deepEqual(text, threadPosts);
   assert.match(request.url, /models\/gemini-2\.5-flash:generateContent$/);
   assert.equal(request.options?.headers?.['x-goog-api-key'] ?? request.headers['x-goog-api-key'], 'key');
   assert.match(request.body, /내 작업/);
@@ -56,14 +60,14 @@ test('Gemini 요청에 API 키 헤더와 지침을 넣고 응답을 추출한다
 });
 
 test('Gemini의 내부 생각 텍스트는 게시 글에서 제외한다', async () => {
-  const fetchImpl = async () => response({ candidates: [{ finishReason: 'STOP', content: { parts: [{ thought: true, text: '내부 생각' }, { text: JSON.stringify({ parts: ['게시 글', '게시 글'] }) }] } }] });
-  assert.deepEqual(await generateGeminiPost({ apiKey: 'x', model: 'x', profile: 'x', fetchImpl }), ['1/2\n게시 글', '2/2\n게시 글']);
+  const fetchImpl = async () => response({ candidates: [{ finishReason: 'STOP', content: { parts: [{ thought: true, text: '내부 생각' }, { text: JSON.stringify({ parts: [`게시 글${pad}`, `게시 글${pad}`], summary: '정리' }) }] } }] });
+  assert.deepEqual(await generateGeminiPost({ apiKey: 'x', model: 'x', profile: 'x', fetchImpl }), [`1/2\n게시 글${pad}`, `2/2\n게시 글${pad}`, '요약\n정리']);
 });
 
 test('Gemini 글이 길면 한 번만 짧게 다시 생성한다', async () => {
   let calls = 0;
   const fetchImpl = async () => response({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(++calls === 1 ? { parts: ['가'.repeat(500), '둘'] } : thread) }] } }] });
-  assert.deepEqual(await generateGeminiPost({ apiKey: 'x', model: 'x', profile: 'x', fetchImpl }), ['1/2\n첫 번째 관찰입니다.', '2/2\n다음으로 적용할 질문입니다.']);
+  assert.deepEqual(await generateGeminiPost({ apiKey: 'x', model: 'x', profile: 'x', fetchImpl }), threadPosts);
   assert.equal(calls, 2);
 });
 
@@ -78,7 +82,7 @@ test('Gemini의 일시적인 서버 오류는 제한적으로 재시도한다', 
   let calls = 0;
   const waits = [];
   const fetchImpl = async () => ++calls < 3 ? { ok: false, status: 503 } : gemini();
-  assert.deepEqual(await generateGeminiPost({ apiKey: 'x', model: 'x', profile: 'x', fetchImpl, sleep: async ms => waits.push(ms) }), ['1/2\n첫 번째 관찰입니다.', '2/2\n다음으로 적용할 질문입니다.']);
+  assert.deepEqual(await generateGeminiPost({ apiKey: 'x', model: 'x', profile: 'x', fetchImpl, sleep: async ms => waits.push(ms) }), threadPosts);
   assert.equal(calls, 3);
   assert.deepEqual(waits, [5000, 10000]);
 });
@@ -102,7 +106,7 @@ test('드라이런은 게시하지 않고 초안을 저장한다', async t => {
   let calls = 0;
   const result = await run({ config, profile: '개발 작업', dir, now: date, fetchImpl: async () => { calls++; return openai(); } });
   assert.equal(result.status, 'draft');
-  assert.deepEqual(result.posts, ['1/2\n첫 번째 관찰입니다.', '2/2\n다음으로 적용할 질문입니다.']);
+  assert.deepEqual(result.posts, threadPosts);
   assert.equal(calls, 1);
   assert.equal((await loadState(dir)).history[0].status, 'draft');
 });
@@ -121,8 +125,8 @@ test('게시 성공 시 두 단계 API와 상태 기록, 날짜별 중복 방지
   const published = { ...config, publish: true };
   const result = await run({ config: published, profile: '개발 작업', dir, now: date, fetchImpl, sleep: noSleep });
   assert.equal(result.id, '200');
-  assert.equal(result.ids.length, 2);
-  assert.equal(requests.length, 5);
+  assert.equal(result.ids.length, 3);
+  assert.equal(requests.length, 7);
   assert.equal(requests[1].options.body.get('media_type'), 'TEXT');
   assert.equal(requests[1].options.body.get('access_token'), 'token');
   assert.equal(requests[2].options.body.get('creation_id'), '100');
@@ -157,6 +161,28 @@ test('미완료 Gemini 응답을 거부한다', async () => {
   await assert.rejects(generateGeminiPost({ apiKey: 'x', model: 'x', profile: 'x', fetchImpl: async () => response({ candidates: [{ finishReason: 'MAX_TOKENS', content: { parts: [] } }] }) }), /완료되지/);
 });
 
+test('요약은 마지막 댓글로 붙고 머리말은 정리하며 없거나 길면 거부한다', () => {
+  const body = '가'.repeat(MIN_BODY_FOR_SUMMARY);
+  assert.deepEqual(validateThread({ parts: [body], summary: '  핵심 한 줄  ' }), [body, '요약\n핵심 한 줄']);
+  assert.deepEqual(validateThread({ parts: [body], summary: '요약: 핵심 한 줄' }), [body, '요약\n핵심 한 줄']);
+  assert.deepEqual(validateThread({ parts: [body], summary: '정리' }), [body, '요약\n정리']);
+  assert.deepEqual(validateThread(JSON.stringify({ parts: [body, '나'], summary: '끝' })), [`1/2\n${body}`, '2/2\n나', '요약\n끝']);
+  for (const invalid of [{ parts: [body] }, { parts: [body], summary: '  ' }, { parts: [body], summary: 3 }, { parts: [body], summary: '가'.repeat(151) }]) {
+    assert.throws(() => validateThread(invalid), /summary/);
+  }
+});
+
+test('짧은 글은 요약을 생략하고 경계는 본문 200자부터 요약한다', () => {
+  assert.deepEqual(validateThread({ parts: ['짧은 글'], summary: '쓰이지 않는 요약' }), ['짧은 글']);
+  assert.deepEqual(validateThread({ parts: ['짧은 글'] }), ['짧은 글']);
+  assert.deepEqual(validateThread({ parts: ['짧은 글'], summary: '' }), ['짧은 글']);
+  const justUnder = '가'.repeat(MIN_BODY_FOR_SUMMARY - 1);
+  assert.deepEqual(validateThread({ parts: [justUnder] }), [justUnder]);
+  assert.equal(validateThread({ parts: [justUnder + '가'], summary: '요점' }).length, 2);
+  // chains count the numbered posts together
+  assert.equal(validateThread({ parts: ['가'.repeat(100), '나'.repeat(100)], summary: '요점' }).length, 3);
+});
+
 test('번호 포함 500자 경계와 모든 parts 형식을 검증한다', () => {
   assert.deepEqual(validateThreadParts(JSON.stringify({ parts: ['가'.repeat(496), '끝'] })), [`1/2\n${'가'.repeat(496)}`, '2/2\n끝']);
   assert.deepEqual(validateThreadParts({ parts: ['가'.repeat(500)] }), ['가'.repeat(500)]);
@@ -169,7 +195,7 @@ test('번호 포함 500자 경계와 모든 parts 형식을 검증한다', () =>
 test('Gemini 잘못된 JSON은 한 번 재생성하고 미완료 응답은 재시도하지 않는다', async () => {
   let calls = 0;
   const fetchImpl = async () => ++calls === 1 ? response({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: 'not json' }] } }] }) : gemini();
-  assert.equal((await generateGeminiPost({ apiKey: 'x', model: 'x', profile: 'x', fetchImpl })).length, 2);
+  assert.equal((await generateGeminiPost({ apiKey: 'x', model: 'x', profile: 'x', fetchImpl })).length, 3);
   assert.equal(calls, 2);
   calls = 0;
   await assert.rejects(generateGeminiPost({ apiKey: 'x', model: 'x', profile: 'x', fetchImpl: async () => { calls++; return response({ candidates: [{ finishReason: 'MAX_TOKENS' }] }); } }), /완료되지/);
@@ -178,15 +204,15 @@ test('Gemini 잘못된 JSON은 한 번 재생성하고 미완료 응답은 재�
 
 test('세 글 체인은 직전 게시물에 답글을 달고 각 게시 전에 pending을 디스크에 기록한다', async t => {
   const dir = await tempDir(t);
-  const parts = ['첫 글', '중간 글', '마지막 글'];
-  const posts = parts.map((part, i) => `${i + 1}/3\n${part}`);
-  const containers = ['101', '102', '103'];
-  const ids = ['201', '202', '203'];
+  const parts = ['첫 글', '중간 글', '마지막 글'].map(part => `${part}${pad}`);
+  const posts = [...parts.map((part, i) => `${i + 1}/3\n${part}`), '요약\n세 글의 핵심입니다.'];
+  const containers = ['101', '102', '103', '104'];
+  const ids = ['201', '202', '203', '204'];
   let created = 0;
   let published = 0;
   const fetchImpl = async (url, options) => {
     if (url.includes('fields=status')) return response({ status: 'FINISHED' });
-    if (url.includes('openai.com')) return response({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify({ parts }) }] }] });
+    if (url.includes('openai.com')) return response({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify({ parts, summary: '세 글의 핵심입니다.' }) }] }] });
     if (url.endsWith('/threads')) {
       const i = created++;
       assert.equal(options.body.get('text'), posts[i]);
@@ -234,8 +260,8 @@ test('컨테이너 처리가 끝날 때까지 상태를 확인한 뒤 게시한�
     return response({ id: String(200 + ++publishes) });
   };
   const result = await run({ config: { ...config, publish: true }, profile: '자료', dir, now: date, fetchImpl, sleep: noSleep });
-  assert.deepEqual(result.ids, ['201', '202']);
-  assert.deepEqual(order, ['IN_PROGRESS', 'FINISHED', 'publish', 'FINISHED', 'publish']);
+  assert.deepEqual(result.ids, ['201', '202', '203']);
+  assert.deepEqual(order, ['IN_PROGRESS', 'FINISHED', 'publish', 'FINISHED', 'publish', 'FINISHED', 'publish']);
   assert.equal((await loadState(dir)).pending, null);
 });
 
@@ -348,12 +374,12 @@ test('최근 글과 거의 같은 글은 거부하고 다른 주제는 통과시
 });
 
 test('Gemini가 최근 글을 반복하면 이유를 알려주고 한 번 다시 쓰게 한다', async () => {
-  const recent = ['첫 번째 관찰입니다.\n\n다음으로 적용할 질문입니다.'];
+  const recent = [thread.parts.join('\n\n')];
   const prompts = [];
   let calls = 0;
   const fetchImpl = async (_url, options) => {
     prompts.push(JSON.parse(options.body).contents[0].parts[0].text);
-    return ++calls === 1 ? gemini() : response({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify({ parts: ['완전히 새로운 주제의 글입니다.'] }) }] } }] });
+    return ++calls === 1 ? gemini() : response({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify({ parts: ['완전히 새로운 주제의 글입니다.'], summary: '새 주제 정리입니다.' }) }] } }] });
   };
   assert.deepEqual(await generateGeminiPost({ apiKey: 'x', model: 'x', profile: 'x', recent, fetchImpl }), ['완전히 새로운 주제의 글입니다.']);
   assert.equal(calls, 2);
