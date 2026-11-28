@@ -22,7 +22,7 @@
 1. [Meta 개발자 앱 목록](https://developers.facebook.com/apps/)에 로그인해 Threads 용도로 만든 앱이 있는지 확인합니다. 없다면 새 앱을 만들고 **Threads use case**를 선택합니다.
 2. 앱 대시보드에서 Threads 설정 및 `threads_basic`, `threads_content_publish` 권한을 확인합니다. 앱이 개발 모드이거나 게시 권한의 고급 액세스 승인을 받지 않았다면 자신의 Threads 계정을 앱의 **Threads Tester**로 초대하고, Threads 계정 설정의 웹사이트 권한에서 초대를 수락합니다.
 3. [Meta 시작 안내](https://developers.facebook.com/docs/threads/get-started/) 및 [토큰 발급 안내](https://developers.facebook.com/documentation/threads/get-started/get-access-tokens-and-permissions)를 따라 본인 계정으로 인증하고 두 권한을 승인해 **Threads 사용자 액세스 토큰**과 사용자 ID를 얻습니다. 인증 코드를 토큰으로 교환한 응답의 `user_id`가 필요한 숫자 ID입니다. Threads 사용자 이름이 아닙니다. 토큰은 이 채팅이나 GitHub에 올리지 마세요.
-4. [토큰 디버거](https://developers.facebook.com/tools/debug/accesstoken/)에서 권한과 만료를 확인하세요. 단기 토큰은 1시간, 장기 토큰은 60일 유효하며 만료 전 갱신해야 합니다. 공개 프로필의 권한 부여는 90일 단위이며 장기 토큰 갱신으로 연장할 수 있습니다. 비공개 프로필은 권한 만료 시 재승인이 필요할 수 있습니다. 이 하네스는 토큰 자동 갱신을 하지 않습니다. [장기 토큰 안내](https://developers.facebook.com/documentation/threads/get-started/long-lived-tokens)를 참고해 안전하게 갱신하세요.
+4. [토큰 디버거](https://developers.facebook.com/tools/debug/accesstoken/)에서 권한과 만료를 확인하세요. 단기 토큰은 1시간, 장기 토큰은 60일 유효하며 만료 전 갱신해야 합니다. 공개 프로필의 권한 부여는 90일 단위이며 장기 토큰 갱신으로 연장할 수 있습니다. 비공개 프로필은 권한 만료 시 재승인이 필요할 수 있습니다. 장기 토큰은 아래 4단계의 `threads-token-refresh.timer`로 매주 자동 갱신할 수 있습니다(단기 토큰은 갱신되지 않으니 먼저 장기 토큰으로 교환하세요). [장기 토큰 안내](https://developers.facebook.com/documentation/threads/get-started/long-lived-tokens)를 참고해 안전하게 갱신하세요.
 
 Meta 대시보드 명칭과 절차는 변경될 수 있습니다. 앱 또는 토큰이 없다면 드라이런부터 가능합니다.
 
@@ -85,9 +85,21 @@ sudo journalctl -u threads-harness.service -n 50 --no-pager
 
 타이머는 서버 로컬 시간대와 상관없이 Asia/Seoul 기준입니다. 해당 systemd가 시간대가 포함된 `OnCalendar`를 지원해야 합니다. `systemd-analyze calendar '*-*-* 09:00:00 Asia/Seoul'`로 확인할 수 있습니다. 중단하려면 `sudo systemctl disable --now threads-harness.timer`를 실행하세요. 타이머가 활성화되어 있으면 드라이런도 매번 API를 호출합니다.
 
+### 토큰 자동 갱신
+
+장기 토큰(60일)은 만료 전에 갱신해야 합니다. 갱신 타이머는 한국 시간 매주 월요일 오전 4시에 `/etc/threads-harness.env`의 `THREADS_ACCESS_TOKEN`을 갱신합니다. 새 토큰으로 `/me`를 조회해 `THREADS_USER_ID`와 일치할 때만 파일을 원자적으로 교체하며, 실패하면 기존 토큰을 그대로 둡니다. 환경 파일이 root 소유(600)이므로 이 서비스만 root로 실행합니다. 갱신은 발급 후 24시간이 지난 장기 토큰에만 동작하고, 서버가 오래 꺼져 토큰이 만료되면 다시 발급해야 합니다.
+
+```sh
+sudo cp deploy/threads-token-refresh.service deploy/threads-token-refresh.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now threads-token-refresh.timer
+systemctl list-timers threads-token-refresh.timer --all
+sudo journalctl -u threads-token-refresh.service -n 20 --no-pager
+```
+
 ## 5. 오류와 복구
 
-- 서비스 실패는 `sudo journalctl -u threads-harness.service -n 100 --no-pager`로 확인합니다. 현재 별도의 실패 알림은 없습니다. 토큰 만료와 디스크 공간, 예약 동작은 직접 모니터링해야 합니다.
+- 서비스 실패는 `sudo journalctl -u threads-harness.service -n 100 --no-pager`로 확인합니다. 현재 별도의 실패 알림은 없습니다. 토큰 갱신 실패(`journalctl -u threads-token-refresh.service`)와 디스크 공간, 예약 동작은 직접 모니터링해야 합니다.
 - `pending` 오류: 자동 실행을 중단하고 서비스가 실행 중이지 않은지 확인하세요. `/opt/threads-openai-harness/data/threads.sqlite3`을 SQLite 백업 API로 백업하고 `pending.record_json`의 글·컨테이너 ID·확인된 게시물 ID를 Threads에서 대조하세요. `ids`는 확인된 게시물 ID, `next`는 다음 게시물의 인덱스입니다. 일부라도 게시됐다면 확인된 부분을 `posts`의 published 이력에 트랜잭션으로 기록한 뒤에만 `pending`을 정리해야 합니다. 결과가 불확실하면 자동 실행을 중단한 채 전문가의 도움을 받아 복구하세요. 현재 복구 전용 도구는 제공하지 않습니다.
 - `data/run.lock` 오류: 프로세스가 비정상 종료됐을 수 있습니다. 먼저 실행 중인 서비스가 없는지 확인하고 `pending` 복구가 필요한지 확인한 뒤 빈 잠금 디렉터리를 삭제하세요. 프로세스가 실행 중일 때는 삭제하면 안 됩니다.
 - 글이 너무 길면 게시하지 않고 실패합니다. 기존 출력이 UTF-8 500바이트 이하가 되도록 프롬프트나 자료를 조정한 뒤 다시 실행하세요. 이는 한글에 대해 보수적인 제한입니다.
