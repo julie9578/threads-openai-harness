@@ -9,8 +9,8 @@ const config = { openaiKey: 'key', model: 'model', userId: '123', token: 'token'
 const response = body => ({ ok: true, status: 200, json: async () => body });
 // Bodies must total 200+ characters, otherwise the summary is intentionally omitted.
 const pad = ' 구체적인 설명을 덧붙입니다.'.repeat(8);
-const thread = { parts: [`첫 번째 관찰입니다.${pad}`, `다음으로 적용할 질문입니다.${pad}`], summary: '핵심 정리입니다.' };
-const threadPosts = [`1/2\n첫 번째 관찰입니다.${pad}`, `2/2\n다음으로 적용할 질문입니다.${pad}`, '요약\n핵심 정리입니다.'];
+const thread = { parts: [`첫 번째 관찰입니다.${pad}`, `다음으로 적용할 질문입니다.${pad}`], summary: '핵심 정리' };
+const threadPosts = [`1/2\n첫 번째 관찰입니다.${pad}`, `2/2\n다음으로 적용할 질문입니다.${pad}`, '요약\n핵심 정리'];
 const openai = () => response({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify(thread) }] }] });
 const noSleep = async () => {};
 const gemini = () => response({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(thread) }] } }] });
@@ -183,6 +183,32 @@ test('짧은 글은 요약을 생략하고 경계는 본문 200자부터 요약�
   assert.equal(validateThread({ parts: ['가'.repeat(100), '나'.repeat(100)], summary: '요점' }).length, 3);
 });
 
+test('요약은 명사나 명사구로 끝나야 하고 서술형 어미는 거부한다', () => {
+  const body = '가'.repeat(MIN_BODY_FOR_SUMMARY);
+  const last = summary => validateThread({ parts: [body], summary }).at(-1);
+  for (const ok of ['필요한 모듈 단위로 범위를 좁혀 전달하는 방법', '컨텍스트 범위 조절의 개요', '프로젝트별 설정 분리의 이점.', '작은 단위로 나누는 요령 …', '넓은 바다']) {
+    assert.equal(last(ok), `요약\n${ok}`);
+  }
+  for (const bad of ['도움이 됩니다.', '도움이 돼요', '효율적이죠!', '좋은 방법이네요.', '도움이 된다.', '범위를 좁히는 것이 좋습니다', '이 방법이 핵심이에요', '설정이 필요하세요']) {
+    assert.throws(() => last(bad), /명사/, bad);
+  }
+});
+
+test('Gemini 요약이 서술형으로 끝나면 이유를 알려주고 한 번 다시 쓰게 한다', async () => {
+  const bodyParts = [`첫 번째 관찰입니다.${pad}`, `다음으로 적용할 질문입니다.${pad}`];
+  const prompts = [];
+  let calls = 0;
+  const fetchImpl = async (_url, options) => {
+    prompts.push(JSON.parse(options.body).contents[0].parts[0].text);
+    const summary = ++calls === 1 ? '도움이 됩니다.' : '범위를 좁혀 전달하는 방법';
+    return response({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify({ parts: bodyParts, summary }) }] } }] });
+  };
+  const posts = await generateGeminiPost({ apiKey: 'x', model: 'x', profile: 'x', fetchImpl });
+  assert.equal(posts.at(-1), '요약\n범위를 좁혀 전달하는 방법');
+  assert.equal(calls, 2);
+  assert.match(prompts[1], /명사나 명사구/);
+});
+
 test('번호 포함 500자 경계와 모든 parts 형식을 검증한다', () => {
   assert.deepEqual(validateThreadParts(JSON.stringify({ parts: ['가'.repeat(496), '끝'] })), [`1/2\n${'가'.repeat(496)}`, '2/2\n끝']);
   assert.deepEqual(validateThreadParts({ parts: ['가'.repeat(500)] }), ['가'.repeat(500)]);
@@ -205,14 +231,14 @@ test('Gemini 잘못된 JSON은 한 번 재생성하고 미완료 응답은 재�
 test('세 글 체인은 직전 게시물에 답글을 달고 각 게시 전에 pending을 디스크에 기록한다', async t => {
   const dir = await tempDir(t);
   const parts = ['첫 글', '중간 글', '마지막 글'].map(part => `${part}${pad}`);
-  const posts = [...parts.map((part, i) => `${i + 1}/3\n${part}`), '요약\n세 글의 핵심입니다.'];
+  const posts = [...parts.map((part, i) => `${i + 1}/3\n${part}`), '요약\n세 글의 핵심 정리'];
   const containers = ['101', '102', '103', '104'];
   const ids = ['201', '202', '203', '204'];
   let created = 0;
   let published = 0;
   const fetchImpl = async (url, options) => {
     if (url.includes('fields=status')) return response({ status: 'FINISHED' });
-    if (url.includes('openai.com')) return response({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify({ parts, summary: '세 글의 핵심입니다.' }) }] }] });
+    if (url.includes('openai.com')) return response({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify({ parts, summary: '세 글의 핵심 정리' }) }] }] });
     if (url.endsWith('/threads')) {
       const i = created++;
       assert.equal(options.body.get('text'), posts[i]);
