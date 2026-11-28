@@ -25,9 +25,14 @@ async function main() {
         token: process.env.THREADS_ACCESS_TOKEN,
         version: process.env.THREADS_API_VERSION || 'v1.0',
         publish: process.env.PUBLISH_ENABLED === 'true',
+        review: process.env.REVIEW_ENABLED !== 'false',
       },
     });
     console.log(`${result.status === 'draft' ? '[드라이런]' : `[게시 완료: ${result.id}]`}\n${result.text}`);
+    if (result.review) {
+      console.log(`\n[검토] 주제: ${result.topic} | ${result.review.rounds}회 만에 승인`);
+      for (const issue of result.review.issues) console.log(`  - ${issue}`);
+    }
   } finally { await rm(lock, { recursive: true }); }
 }
 
