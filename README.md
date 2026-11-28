@@ -61,6 +61,7 @@ THREADS_ACCESS_TOKEN=본인의_Threads_토큰
 THREADS_API_VERSION=v1.0
 PUBLISH_ENABLED=false
 REVIEW_ENABLED=true
+ALERT_WEBHOOK_URL=
 ```
 
 Google AI Studio에서 Gemini API 키를 발급합니다: [API 키 페이지](https://aistudio.google.com/apikey). 서버에는 `GEMINI_API_KEY`만 넣고 채팅이나 GitHub에 올리지 마세요. 기본 모델은 `gemini-3.5-flash-lite`입니다. 무료 등급 제공 여부와 한도는 계정·지역·정책에 따라 달라질 수 있으며, 무료 등급은 Google의 데이터 사용 조건을 따릅니다. Threads 관련 값은 드라이런에는 필요하지 않습니다.
@@ -97,6 +98,29 @@ sudo systemctl enable --now threads-token-refresh.timer
 systemctl list-timers threads-token-refresh.timer --all
 sudo journalctl -u threads-token-refresh.service -n 20 --no-pager
 ```
+
+### 실패 알림
+
+글 게시나 토큰 갱신이 실패하면 웹훅으로 알림을 보냅니다. 두 서비스에 `OnFailure=`가 걸려 있어 오류 종료, 검토 거부, 크래시를 모두 잡습니다. 알림에는 실패한 서비스 이름과 최근 로그 15줄이 들어가며, 토큰, API 키, 웹훅 주소는 가려서 보냅니다. 타이머 자체가 돌지 않는 경우(서버 정지 등)는 감지하지 못합니다.
+
+1. Discord(채널 설정 → 연동 → 웹후크) 또는 Slack(Incoming Webhooks)에서 웹훅 URL을 만듭니다. 두 형식을 모두 지원하며 `https`만 허용합니다.
+2. `/etc/threads-harness.env`에 한 줄을 추가합니다. 이 파일은 root 소유(600)로 유지하세요.
+
+```ini
+ALERT_WEBHOOK_URL=https://discord.com/api/webhooks/...
+```
+
+3. 알림 서비스를 설치하고, `OnFailure=`가 추가된 두 서비스 파일을 다시 복사합니다.
+
+```sh
+sudo cp deploy/threads-notify-failure@.service deploy/threads-harness.service deploy/threads-token-refresh.service /etc/systemd/system/
+sudo systemctl daemon-reload
+# 연결 확인: 가짜 실패 알림을 보냅니다. (서비스 실행 중이 아니어도 됩니다)
+sudo systemctl start "threads-notify-failure@threads-harness.service"
+sudo journalctl -u "threads-notify-failure@threads-harness.service" -n 5 --no-pager
+```
+
+`ALERT_WEBHOOK_URL`이 없거나 잘못되면 알림 서비스가 실패하고 로그에 이유가 남습니다.
 
 ## 검토 단계
 

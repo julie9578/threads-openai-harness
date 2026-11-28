@@ -1,5 +1,6 @@
 [Unit]
 Description=Threads AI posting harness
+OnFailure=threads-notify-failure@%n.service
 
 [Service]
 Type=oneshot

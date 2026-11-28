@@ -1,5 +1,6 @@
 [Unit]
 Description=Refresh the long-lived Threads access token
+OnFailure=threads-notify-failure@%n.service
 Wants=network-online.target
 After=network-online.target
 

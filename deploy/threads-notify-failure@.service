@@ -1,0 +1,14 @@
+[Unit]
+Description=Send a failure alert for %i
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# Runs as root only because /etc/threads-harness.env is root-owned (mode 600) and holds ALERT_WEBHOOK_URL.
+EnvironmentFile=/etc/threads-harness.env
+ExecStart=/usr/bin/node /opt/threads-openai-harness/src/notify.js %i
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=true
