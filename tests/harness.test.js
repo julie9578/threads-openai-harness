@@ -107,6 +107,7 @@ test('게시 성공 시 두 단계 API와 상태 기록, 날짜별 중복 방지
   const dir = await tempDir(t);
   const requests = [];
   const fetchImpl = async (url, options) => {
+    if (url.includes('fields=status')) return response({ status: 'FINISHED' });
     requests.push({ url, options });
     if (url.includes('openai.com')) return openai();
     if (url.endsWith('/threads')) return response({ id: '100' });
@@ -130,6 +131,7 @@ test('게시 결과 불확실 시 pending을 보존하고 자동 재시도를 �
   const dir = await tempDir(t);
   let calls = 0;
   const fetchImpl = async url => {
+    if (url.includes('fields=status')) return response({ status: 'FINISHED' });
     calls++;
     if (url.includes('openai.com')) return openai();
     if (url.endsWith('/threads')) return response({ id: '100' });
@@ -178,6 +180,7 @@ test('세 글 체인은 직전 게시물에 답글을 달고 각 게시 전에 p
   let created = 0;
   let published = 0;
   const fetchImpl = async (url, options) => {
+    if (url.includes('fields=status')) return response({ status: 'FINISHED' });
     if (url.includes('openai.com')) return response({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify({ parts }) }] }] });
     if (url.endsWith('/threads')) {
       const i = created++;
@@ -207,23 +210,43 @@ test('세 글 체인은 직전 게시물에 답글을 달고 각 게시 전에 p
   assert.deepEqual(state.history[0], { date: '2026-11-23', ...result });
 });
 
-test('답글 컨테이너 생성이 일시적으로 실패하면 기다렸다가 다시 시도해 체인을 완성한다', async t => {
+test('컨테이너 처리가 끝날 때까지 상태를 확인한 뒤 게시한다', async t => {
   const dir = await tempDir(t);
-  const waits = [];
+  const order = [];
+  let polls = 0;
   let creates = 0;
+  let publishes = 0;
+  const fetchImpl = async (url, options) => {
+    if (url.includes('openai.com')) return openai();
+    if (url.includes('fields=status')) {
+      assert.equal(options.method, 'GET');
+      const status = ++polls === 1 ? 'IN_PROGRESS' : 'FINISHED';
+      order.push(status);
+      return response({ status });
+    }
+    if (url.endsWith('/threads')) return response({ id: String(100 + ++creates) });
+    order.push('publish');
+    return response({ id: String(200 + ++publishes) });
+  };
+  const result = await run({ config: { ...config, publish: true }, profile: '자료', dir, now: date, fetchImpl, sleep: noSleep });
+  assert.deepEqual(result.ids, ['201', '202']);
+  assert.deepEqual(order, ['IN_PROGRESS', 'FINISHED', 'publish', 'FINISHED', 'publish']);
+  assert.equal((await loadState(dir)).pending, null);
+});
+
+test('컨테이너가 ERROR 상태면 게시하지 않고 pending을 보존한다', async t => {
+  const dir = await tempDir(t);
   let publishes = 0;
   const fetchImpl = async url => {
     if (url.includes('openai.com')) return openai();
-    if (url.endsWith('/threads')) {
-      if (++creates === 2) return { ok: false, status: 400, json: async () => ({}) };
-      return response({ id: String(100 + creates) });
-    }
-    return response({ id: String(200 + ++publishes) });
+    if (url.includes('fields=status')) return response({ status: 'ERROR' });
+    if (url.endsWith('/threads')) return response({ id: '101' });
+    publishes++;
+    return response({ id: '201' });
   };
-  const result = await run({ config: { ...config, publish: true }, profile: '자료', dir, now: date, fetchImpl, sleep: async ms => { waits.push(ms); } });
-  assert.deepEqual(result.ids, ['201', '202']);
-  assert.deepEqual(waits, [10000, 20000]);
-  assert.equal((await loadState(dir)).pending, null);
+  await assert.rejects(run({ config: { ...config, publish: true }, profile: '자료', dir, now: date, fetchImpl, sleep: noSleep }), /ERROR/);
+  assert.equal(publishes, 0);
+  assert.equal((await loadState(dir)).pending.containerId, '101');
 });
 
 for (const failure of ['reply creation','reply publish timeout', 'reply publish malformed id']) {
@@ -234,9 +257,10 @@ for (const failure of ['reply creation','reply publish timeout', 'reply publish 
     let calls = 0;
     const fetchImpl = async url => {
       calls++;
+      if (url.includes('fields=status')) return response({ status: 'FINISHED' });
       if (url.includes('openai.com')) return openai();
       if (url.endsWith('/threads')) {
-        if (++creates >= 2 && failure === 'reply creation') throw new Error('create failed');
+        if (++creates === 2 && failure === 'reply creation') throw new Error('create failed');
         return response({ id: String(100 + creates) });
       }
       if (++publishes === 1) return response({ id: '201' });
