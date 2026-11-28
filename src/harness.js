@@ -7,7 +7,7 @@ export const INSTRUCTIONS = `당신은 개인 브랜딩을 위한 한국어 Thre
 참고 자료에 없는 개인 경험, 프로젝트, 성과, 수치, 인용을 사실처럼 만들어내지 마세요. 근거가 부족하면 일반적인 관점으로 쓰고 개인 경험이라고 주장하지 마세요.
 실제로 한 일처럼 보이는 1인칭 경험담이나 성과를 쓰지 마세요. 모든 글은 일반적인 관찰, 질문, 아이디어로 작성하세요.
 최근 작성한 글과 비슷한 주제나 문구를 피하세요. 과장, 광고 문구, 민감한 정보와 지어낸 링크를 피하세요.
-결과는 반드시 JSON 객체 {"parts":["...","..."],"summary":"..."} 하나만 반환하세요. parts는 보통 게시물 1개이고, 꼭 필요할 때만 2~3개입니다. 번호는 붙이지 마세요. 각 게시물은 공백과 줄 바꿈을 포함해 450자 이내로 쓰세요. summary는 parts 내용의 핵심만 한두 문장(100자 이내)으로 정리한 요약이며 마지막 댓글로 게시됩니다. 새로운 정보를 더하지 말고 번호나 "요약" 같은 머리말은 붙이지 마세요. parts 전체가 200자 미만으로 짧으면 요약이 필요 없으므로 summary는 빈 문자열("")로 두세요. 읽기 쉽게 문단 사이에 줄 바꿈을 넣어도 됩니다. 각 게시물은 설명하는 안전한 기본 어조를 사용하고, 제공 자료에 없는 경험을 1인칭으로 주장하지 마세요. 제목, 설명, 마크다운 코드 블록, 이모지는 쓰지 마세요.`;
+결과는 반드시 JSON 객체 {"parts":["...","..."],"summary":"..."} 하나만 반환하세요. parts는 보통 게시물 1개이고, 꼭 필요할 때만 2~3개입니다. 번호는 붙이지 마세요. 각 게시물은 공백과 줄 바꿈을 포함해 450자 이내로 쓰세요. summary는 parts 내용의 핵심만 한두 줄(100자 이내)로 정리한 요약이며 마지막 댓글로 게시됩니다. 문장 종결어미("~합니다", "~해요", "~입니다", "~한다" 등)를 쓰지 말고 반드시 명사나 명사구로 끝내세요. 예: "필요한 모듈 단위로 범위를 좁혀 전달하는 방법", "AI 도구 설정을 프로젝트별로 나누는 이점". 새로운 정보를 더하지 말고 번호나 "요약" 같은 머리말은 붙이지 마세요. parts 전체가 200자 미만으로 짧으면 요약이 필요 없으므로 summary는 빈 문자열("")로 두세요. 읽기 쉽게 문단 사이에 줄 바꿈을 넣어도 됩니다. 각 게시물은 설명하는 안전한 기본 어조를 사용하고, 제공 자료에 없는 경험을 1인칭으로 주장하지 마세요. 제목, 설명, 마크다운 코드 블록, 이모지는 쓰지 마세요.`;
 
 function extractGeminiText(body) {
   const candidate = body?.candidates?.[0];
@@ -21,6 +21,8 @@ export const MAX_POST_LENGTH = 500;
 export const MAX_PARTS = 3;
 export const MAX_SUMMARY_LENGTH = 150;
 export const MIN_BODY_FOR_SUMMARY = 200;
+// Common sentence endings (~합니다, ~해요, ~죠, ~이다 ...). Deliberately skips a bare "요"/"다" so nouns like "개요" or "바다" pass.
+export const SENTENCE_ENDING = /(니다|세요|네요|죠|[어아해돼되에예]요|이다|한다|된다|있다)$/;
 
 export function threadsLength(text) {
   let length = 0;
@@ -67,6 +69,7 @@ export function validateThread(value) {
   const summary = typeof data.summary === 'string' ? data.summary.replace(/^\s*(요약|정리)\s*[:：\n]\s*/, '').trim() : '';
   if (!summary) throw new Error('생성 결과에 summary가 없습니다.');
   if (threadsLength(summary) > MAX_SUMMARY_LENGTH) throw new Error(`summary가 ${MAX_SUMMARY_LENGTH}자를 초과했습니다.`);
+  if (SENTENCE_ENDING.test(summary.replace(/[\s.!?…]+$/, ''))) throw new Error('summary는 명사나 명사구로 끝나야 합니다.');
   return [...posts, `요약\n${summary}`];
 }
 
