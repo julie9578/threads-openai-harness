@@ -65,6 +65,8 @@ def main():
 
 
 if __name__ == '__main__':
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        stream.reconfigure(encoding='utf-8')
     try:
         main()
     except Exception as error:
