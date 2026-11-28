@@ -123,16 +123,22 @@ export async function saveState(dir, state) {
   await saveSqliteState(dir, state);
 }
 
-// Threads rejects a reply (HTTP 400) when the parent post was published moments ago, so wait and retry.
-// Creating a container never publishes anything, so retrying that step cannot cause duplicates.
-export const REPLY_DELAYS_MS = [10000, 20000, 30000];
+// Publishing a container before Threads finishes processing it fails with HTTP 400,
+// so poll its status (a read-only call) until it is FINISHED.
+export const CONTAINER_POLL_MS = 5000;
+export const CONTAINER_POLL_LIMIT = 24;
 
-async function createReplyContainer(options, sleep) {
-  for (let attempt = 0; ; attempt++) {
-    await sleep(REPLY_DELAYS_MS[attempt]);
-    try { return await createContainer(options); }
-    catch (error) { if (attempt === REPLY_DELAYS_MS.length - 1) throw error; }
+export async function waitForContainer({ token, version, containerId, fetchImpl = fetch, sleep }) {
+  for (let attempt = 0; attempt < CONTAINER_POLL_LIMIT; attempt++) {
+    await sleep(CONTAINER_POLL_MS);
+    const url = `https://graph.threads.com/${version}/${containerId}?${new URLSearchParams({ fields: 'status', access_token: token })}`;
+    const response = await fetchImpl(url, { method: 'GET', signal: AbortSignal.timeout(60000) });
+    if (!response.ok) throw new Error(`Threads 컨테이너 상태 확인 실패 (HTTP ${response.status}).`);
+    const { status } = await response.json();
+    if (status === 'FINISHED') return;
+    if (status !== 'IN_PROGRESS') throw new Error(`Threads 컨테이너를 게시할 수 없는 상태입니다 (${status}).`);
   }
+  throw new Error('Threads 컨테이너 처리가 끝나지 않았습니다.');
 }
 
 export async function run({ config, profile, dir, fetchImpl = fetch, now = new Date(), sleep = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
@@ -157,6 +163,7 @@ export async function run({ config, profile, dir, fetchImpl = fetch, now = new D
   state.pending = { date, text, posts, containerId, ids: [], next: 0, startedAt: now.toISOString() };
   await saveState(dir, state);
   const ids = [];
+  await waitForContainer({ token: config.token, version: config.version, containerId, fetchImpl, sleep });
   let id = await publishContainer({ userId: config.userId, token: config.token, version: config.version, containerId, fetchImpl });
   ids.push(id);
   state.pending.ids = ids;
@@ -164,9 +171,10 @@ export async function run({ config, profile, dir, fetchImpl = fetch, now = new D
   state.pending.containerId = null;
   await saveState(dir, state);
   for (let index = 1; index < posts.length; index++) {
-    const replyContainer = await createReplyContainer({ userId: config.userId, token: config.token, version: config.version, text: posts[index], replyToId: ids[index - 1], fetchImpl }, sleep);
+    const replyContainer = await createContainer({ userId: config.userId, token: config.token, version: config.version, text: posts[index], replyToId: ids[index - 1], fetchImpl });
     state.pending.containerId = replyContainer;
     await saveState(dir, state);
+    await waitForContainer({ token: config.token, version: config.version, containerId: replyContainer, fetchImpl, sleep });
     id = await publishContainer({ userId: config.userId, token: config.token, version: config.version, containerId: replyContainer, fetchImpl });
     ids.push(id);
     state.pending.ids = ids;
