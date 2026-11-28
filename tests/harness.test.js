@@ -24,9 +24,10 @@ test('텍스트 길이와 빈 문자열을 검증한다', () => {
   assert.throws(() => validateText('가'.repeat(167)));
 });
 
-test('thread parts를 번호 매기고 malformed/count/중복 번호를 거부한다', () => {
+test('thread parts를 번호 매기고 malformed/count를 거부하며 모델이 붙인 번호는 떼고 다시 매긴다', () => {
   assert.deepEqual(validateThreadParts(thread), ['1/2 첫 번째 관찰입니다.', '2/2 다음으로 적용할 질문입니다.']);
-  for (const value of [{ parts: ['하나'] }, { parts: ['1/2 이미 번호', '둘'] }, '{bad json}', { parts: ['', '둘'] }]) assert.throws(() => validateThreadParts(value));
+  assert.deepEqual(validateThreadParts({ parts: ['1/4 이미 번호', ' 2 / 4 둘'] }), ['1/2 이미 번호', '2/2 둘']);
+  for (const value of [{ parts: ['하나'] }, { parts: ['1/2', '둘'] }, '{bad json}', { parts: ['', '둘'] }]) assert.throws(() => validateThreadParts(value));
   assert.throws(() => validateThreadParts({ parts: ['가'.repeat(500), '둘'] }));
 });
 
@@ -151,7 +152,7 @@ test('미완료 Gemini 응답을 거부한다', async () => {
 
 test('번호 포함 UTF-8 500바이트 경계와 모든 parts 형식을 검증한다', () => {
   assert.deepEqual(validateThreadParts(JSON.stringify({ parts: ['가'.repeat(165) + 'a', '끝'] })), [`1/2 ${'가'.repeat(165)}a`, '2/2 끝']);
-  for (const invalid of [null, [], {}, { parts: [] }, { parts: Array(6).fill('글') }, { parts: ['글', 3] }, { parts: ['글', '  '] }, { parts: ['글', ' 2 / 2 이미 번호'] }, { parts: ['가'.repeat(166), '끝'] }]) {
+  for (const invalid of [null, [], {}, { parts: [] }, { parts: Array(6).fill('글') }, { parts: ['글', 3] }, { parts: ['글', '  '] }, { parts: ['글', ' 2 / 2 '] },{ parts: ['가'.repeat(166), '끝'] }]) {
     assert.throws(() => validateThreadParts(invalid));
   }
   assert.deepEqual(validateThreadParts({ parts: [' a ', 'b', 'c', 'd', 'e'] }), ['1/5 a', '2/5 b', '3/5 c', '4/5 d', '5/5 e']);

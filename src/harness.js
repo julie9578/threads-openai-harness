@@ -34,8 +34,10 @@ export function validateThreadParts(value) {
   }
   const total = parts.parts.length;
   return parts.parts.map((part, index) => {
-    if (typeof part !== 'string' || !part.trim() || /^\s*\d+\s*\/\s*\d+\s*/.test(part)) throw new Error('게시물 parts가 비어 있거나 이미 번호가 붙었습니다.');
-    const text = `${index + 1}/${total} ${part.trim()}`;
+    // Recent posts shown to the model carry "1/4" prefixes, so it sometimes copies them; drop them and renumber.
+    const body = typeof part === 'string' ? part.replace(/^\s*\d+\s*\/\s*\d+\s*/, '').trim() : '';
+    if (!body) throw new Error('게시물 parts가 비어 있습니다.');
+    const text = `${index + 1}/${total} ${body}`;
     if (Buffer.byteLength(text, 'utf8') > 500) throw new Error('게시물 parts가 UTF-8 500바이트를 초과했습니다.');
     return text;
   });
