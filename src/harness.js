@@ -123,7 +123,19 @@ export async function saveState(dir, state) {
   await saveSqliteState(dir, state);
 }
 
-export async function run({ config, profile, dir, fetchImpl = fetch, now = new Date() }) {
+// Threads rejects a reply (HTTP 400) when the parent post was published moments ago, so wait and retry.
+// Creating a container never publishes anything, so retrying that step cannot cause duplicates.
+export const REPLY_DELAYS_MS = [10000, 20000, 30000];
+
+async function createReplyContainer(options, sleep) {
+  for (let attempt = 0; ; attempt++) {
+    await sleep(REPLY_DELAYS_MS[attempt]);
+    try { return await createContainer(options); }
+    catch (error) { if (attempt === REPLY_DELAYS_MS.length - 1) throw error; }
+  }
+}
+
+export async function run({ config, profile, dir, fetchImpl = fetch, now = new Date(), sleep = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
   const state = await loadState(dir);
   if (!state || typeof state !== 'object' || Array.isArray(state) || !Array.isArray(state.history) || !('pending' in state) || state.history.some(item => !item || typeof item !== 'object' || Array.isArray(item) || !/^\d{4}-\d{2}-\d{2}$/.test(item.date) || !['draft', 'published'].includes(item.status) || typeof item.text !== 'string' || !item.text.trim())) throw new Error('상태 파일이 올바르지 않습니다.');
   if (state.pending !== null) throw new Error('이전 게시 결과가 불확실합니다. Threads에서 확인 후 상태 파일의 pending을 직접 정리하세요.');
@@ -152,7 +164,7 @@ export async function run({ config, profile, dir, fetchImpl = fetch, now = new D
   state.pending.containerId = null;
   await saveState(dir, state);
   for (let index = 1; index < posts.length; index++) {
-    const replyContainer = await createContainer({ userId: config.userId, token: config.token, version: config.version, text: posts[index], replyToId: ids[index - 1], fetchImpl });
+    const replyContainer = await createReplyContainer({ userId: config.userId, token: config.token, version: config.version, text: posts[index], replyToId: ids[index - 1], fetchImpl }, sleep);
     state.pending.containerId = replyContainer;
     await saveState(dir, state);
     id = await publishContainer({ userId: config.userId, token: config.token, version: config.version, containerId: replyContainer, fetchImpl });

@@ -9,6 +9,7 @@ const config = { openaiKey: 'key', model: 'model', userId: '123', token: 'token'
 const response = body => ({ ok: true, status: 200, json: async () => body });
 const thread = { parts: ['첫 번째 관찰입니다.', '다음으로 적용할 질문입니다.'] };
 const openai = () => response({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify(thread) }] }] });
+const noSleep = async () => {};
 const gemini = () => response({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(thread) }] } }] });
 const date = new Date('2026-11-23T00:00:00Z');
 
@@ -113,7 +114,7 @@ test('게시 성공 시 두 단계 API와 상태 기록, 날짜별 중복 방지
     return response({ id: '200' });
   };
   const published = { ...config, publish: true };
-  const result = await run({ config: published, profile: '개발 작업', dir, now: date, fetchImpl });
+  const result = await run({ config: published, profile: '개발 작업', dir, now: date, fetchImpl, sleep: noSleep });
   assert.equal(result.id, '200');
   assert.equal(result.ids.length, 2);
   assert.equal(requests.length, 5);
@@ -199,14 +200,33 @@ test('세 글 체인은 직전 게시물에 답글을 달고 각 게시 전에 p
     assert.equal(pending.next, i);
     return response({ id: ids[i] });
   };
-  const result = await run({ config: { ...config, publish: true }, profile: '자료', dir, now: date, fetchImpl });
+  const result = await run({ config: { ...config, publish: true }, profile: '자료', dir, now: date, fetchImpl, sleep: noSleep });
   assert.deepEqual(result, { status: 'published', text: posts.join('\n\n'), posts, id: ids[0], ids });
   const state = await loadState(dir);
   assert.equal(state.pending, null);
   assert.deepEqual(state.history[0], { date: '2026-11-23', ...result });
 });
 
-for (const failure of ['reply creation', 'reply publish timeout', 'reply publish malformed id']) {
+test('답글 컨테이너 생성이 일시적으로 실패하면 기다렸다가 다시 시도해 체인을 완성한다', async t => {
+  const dir = await tempDir(t);
+  const waits = [];
+  let creates = 0;
+  let publishes = 0;
+  const fetchImpl = async url => {
+    if (url.includes('openai.com')) return openai();
+    if (url.endsWith('/threads')) {
+      if (++creates === 2) return { ok: false, status: 400, json: async () => ({}) };
+      return response({ id: String(100 + creates) });
+    }
+    return response({ id: String(200 + ++publishes) });
+  };
+  const result = await run({ config: { ...config, publish: true }, profile: '자료', dir, now: date, fetchImpl, sleep: async ms => { waits.push(ms); } });
+  assert.deepEqual(result.ids, ['201', '202']);
+  assert.deepEqual(waits, [10000, 20000]);
+  assert.equal((await loadState(dir)).pending, null);
+});
+
+for (const failure of ['reply creation','reply publish timeout', 'reply publish malformed id']) {
   test(`${failure}: 확인된 게시와 불확실한 결과를 보존하고 재시도를 차단한다`, async t => {
     const dir = await tempDir(t);
     let creates = 0;
@@ -216,14 +236,14 @@ for (const failure of ['reply creation', 'reply publish timeout', 'reply publish
       calls++;
       if (url.includes('openai.com')) return openai();
       if (url.endsWith('/threads')) {
-        if (++creates === 2 && failure === 'reply creation') throw new Error('create failed');
+        if (++creates >= 2 && failure === 'reply creation') throw new Error('create failed');
         return response({ id: String(100 + creates) });
       }
       if (++publishes === 1) return response({ id: '201' });
       if (failure === 'reply publish timeout') throw new Error('timeout');
       return response({ id: 'not-numeric' });
     };
-    const options = { config: { ...config, publish: true }, profile: '자료', dir, now: date, fetchImpl };
+    const options = { config: { ...config, publish: true }, profile: '자료', dir, now: date, fetchImpl, sleep: noSleep };
     await assert.rejects(run(options));
     const state = await loadState(dir);
     assert.deepEqual(state.history, []);
