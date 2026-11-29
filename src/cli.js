@@ -1,6 +1,7 @@
 import { mkdir, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { run } from './harness.js';
+import { notifyPublished } from './notify.js';
 
 const root = process.cwd();
 const dir = path.join(root, 'data');
@@ -32,6 +33,10 @@ async function main() {
     if (result.review) {
       console.log(`\n[검토] 주제: ${result.topic} | ${result.review.rounds}회 만에 승인`);
       for (const issue of result.review.issues) console.log(`  - ${issue}`);
+    }
+    if (result.status === 'published') {
+      const date = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+      await notifyPublished({ result, date, config: { token: process.env.THREADS_ACCESS_TOKEN, version: process.env.THREADS_API_VERSION || 'v1.0' } });
     }
   } finally { await rm(lock, { recursive: true }); }
 }
