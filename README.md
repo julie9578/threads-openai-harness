@@ -14,8 +14,6 @@
 - 게시 결과가 불확실하면 자동 재시도를 중단합니다. Git 저장소에는 API 키, 프로필, SQLite DB와 게시 이력이 포함되지 않습니다.
 - 초안과 게시 상태는 서버의 `/opt/threads-openai-harness/data/threads.sqlite3`에 저장합니다. 기존 `/opt/threads-openai-harness/data/state.json`은 최초 실행 때 DB로 옮기고 `/opt/threads-openai-harness/data/state.json.migrated` 백업으로 보존합니다. DB의 `posts`는 체인 단위로 글·날짜·상태와 전체 원본을, `pending`은 불확실한 게시 진행 상태를 저장합니다. 초안 확인 UI는 아직 제공하지 않습니다.
 - 서버 장애에 대비한 외부 백업은 아직 구성하지 않았습니다. 운영 중인 SQLite 파일과 WAL을 개별 복사하지 말고 SQLite 백업 API를 사용해 보호된 위치로 백업하세요. 백업을 Git에 추가하지 마세요.
-- 초안과 게시 상태는 서버의 `/opt/threads-openai-harness/data/threads.sqlite3`에 저장합니다. 기존 `/opt/threads-openai-harness/data/state.json`은 최초 실행 때 DB로 옮기고 `/opt/threads-openai-harness/data/state.json.migrated` 백업으로 보존합니다. DB의 `posts`는 체인 단위로 글·날짜·상태와 전체 원본을, `pending`은 불확실한 게시 진행 상태를 저장합니다. 초안 확인 UI는 아직 제공하지 않습니다.
-- 서버 장애에 대비한 외부 백업은 아직 구성하지 않았습니다. 운영 중인 SQLite 파일과 WAL을 개별 복사하지 말고 SQLite 백업 API를 사용해 보호된 위치로 백업하세요. 백업을 Git에 추가하지 마세요.
 
 ## 1. Threads API 준비 상태 확인
 
@@ -141,9 +139,20 @@ sudo journalctl -u "threads-notify-failure@threads-harness.service" -n 5 --no-pa
 
 둘 다 비워 두면 알림 없이 동작하고, 하나만 설정해도 됩니다. 알림 전송이 실패해도 이미 게시된 글은 그대로이며 실행은 실패로 처리하지 않고 로그에 경고만 남깁니다. 드라이런에서는 알림을 보내지 않습니다. 웹훅 주소는 비밀로 취급하세요.
 
+### 게시 누락 점검
+
+`threads-check-posted.timer`가 한국 시간 매일 오전 10시에 그날 게시가 기록돼 있는지 확인하고, 없으면 `ALERT_WEBHOOK_URL` 채널에 알립니다. 서버가 꺼져 있었거나 타이머가 멈춰 실행 자체가 일어나지 않은 날은 실패 알림도 오지 않기 때문입니다. `PUBLISH_ENABLED=true`일 때만 점검합니다. 점검이 실패하면 기존 실패 알림이 옵니다.
+
+```sh
+sudo cp deploy/threads-check-posted.service deploy/threads-check-posted.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now threads-check-posted.timer
+systemctl list-timers threads-check-posted.timer --all
+```
+
 ## 5. 오류와 복구
 
-- 서비스 실패는 `sudo journalctl -u threads-harness.service -n 100 --no-pager`로 확인합니다. 현재 별도의 실패 알림은 없습니다. 토큰 갱신 실패(`journalctl -u threads-token-refresh.service`)와 디스크 공간, 예약 동작은 직접 모니터링해야 합니다.
+- 서비스 실패는 `sudo journalctl -u threads-harness.service -n 100 --no-pager`로 확인합니다. 게시와 토큰 갱신 실패는 위 "실패 알림"으로 디스코드에 옵니다. 디스크 공간은 직접 모니터링해야 합니다.
 - `pending` 오류: 자동 실행을 중단하고 서비스가 실행 중이지 않은지 확인하세요. `/opt/threads-openai-harness/data/threads.sqlite3`을 SQLite 백업 API로 백업하고 `pending.record_json`의 글·컨테이너 ID·확인된 게시물 ID를 Threads에서 대조하세요. `ids`는 확인된 게시물 ID, `next`는 다음 게시물의 인덱스입니다. 일부라도 게시됐다면 확인된 부분을 `posts`의 published 이력에 트랜잭션으로 기록한 뒤에만 `pending`을 정리해야 합니다. 결과가 불확실하면 자동 실행을 중단한 채 전문가의 도움을 받아 복구하세요. 현재 복구 전용 도구는 제공하지 않습니다.
 - `data/run.lock` 오류: 프로세스가 비정상 종료됐을 수 있습니다. 먼저 실행 중인 서비스가 없는지 확인하고 `pending` 복구가 필요한지 확인한 뒤 빈 잠금 디렉터리를 삭제하세요. 프로세스가 실행 중일 때는 삭제하면 안 됩니다.
 - 본문이 200자 이상인데 요약이 없거나 150자를 넘으면 AI에 한 번 다시 쓰게 하고, 그래도 안 되면 게시하지 않고 실패합니다.

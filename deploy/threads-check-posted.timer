@@ -1,0 +1,9 @@
+[Unit]
+Description=Check every day at 10:00 Seoul time that the Threads post went out
+
+[Timer]
+OnCalendar=*-*-* 10:00:00 Asia/Seoul
+Persistent=false
+
+[Install]
+WantedBy=timers.target
