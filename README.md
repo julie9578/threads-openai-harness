@@ -59,6 +59,7 @@ THREADS_ACCESS_TOKEN=본인의_Threads_토큰
 THREADS_API_VERSION=v1.0
 PUBLISH_ENABLED=false
 REVIEW_ENABLED=true
+REVIEW_MODEL=
 ALERT_WEBHOOK_URL=
 ```
 
@@ -123,6 +124,8 @@ sudo journalctl -u "threads-notify-failure@threads-harness.service" -n 5 --no-pa
 ## 검토 단계
 
 게시하기 전에 두 번째 모델 호출이 편집자 역할로 초안을 검토합니다. `REVIEW_ENABLED=false`로 끌 수 있으며 기본은 켜짐입니다.
+
+검토에 글 생성보다 강한 모델을 쓰려면 `REVIEW_MODEL`에 모델 이름을 적습니다. 비워 두면 생성과 같은 모델을 씁니다. 모델마다 계정의 사용 한도나 제공 여부가 달라 호출이 실패할 수 있으므로, 바꾼 뒤에는 `PUBLISH_ENABLED=false`로 드라이런을 먼저 해 보세요.
 
 - 검토 기준: 참고 자료에 없는 도구별 구체 기능·설정·명령어 단정, 1인칭 경험 주장, 과장·광고, 최근 글과의 주제 중복, 형식(길이, 요약의 명사형 종결), 어색한 표현.
 - 문제가 있으면 모델이 직접 고친 수정본을 다시 검토합니다. 수정본이 길이나 형식 검증을 통과하지 못하면 그 수정본은 버립니다. 최대 3회 안에 승인되지 않으면 게시하지 않고 실패하며, 마지막 지적 내용이 오류 메시지에 남습니다.
