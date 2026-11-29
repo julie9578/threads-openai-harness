@@ -1,0 +1,11 @@
+[Unit]
+Description=Back up the Threads harness SQLite DB
+OnFailure=threads-notify-failure@%n.service
+
+[Service]
+Type=oneshot
+User=threads-harness
+WorkingDirectory=/opt/threads-openai-harness
+# The "+" prefix runs this one step as root so the backup directory exists with the right owner.
+ExecStartPre=+/usr/bin/install -d -o threads-harness -g threads-harness -m 700 /var/backups/threads-harness
+ExecStart=/usr/bin/python3 /opt/threads-openai-harness/src/backup_db.py /opt/threads-openai-harness/data/threads.sqlite3 /var/backups/threads-harness 14

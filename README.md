@@ -13,7 +13,7 @@
 - 중복 방지는 **한 서버의 동일한 `data` 디렉터리**에만 적용됩니다. 별도 서버/계정에서 동시에 실행하지 마세요. 한국 날짜당 게시 체인 1개로 제한합니다. 중복·누락을 완전히 방지할 수는 없습니다.
 - 게시 결과가 불확실하면 자동 재시도를 중단합니다. Git 저장소에는 API 키, 프로필, SQLite DB와 게시 이력이 포함되지 않습니다.
 - 초안과 게시 상태는 서버의 `/opt/threads-openai-harness/data/threads.sqlite3`에 저장합니다. 기존 `/opt/threads-openai-harness/data/state.json`은 최초 실행 때 DB로 옮기고 `/opt/threads-openai-harness/data/state.json.migrated` 백업으로 보존합니다. DB의 `posts`는 체인 단위로 글·날짜·상태와 전체 원본을, `pending`은 불확실한 게시 진행 상태를 저장합니다. 초안 확인 UI는 아직 제공하지 않습니다.
-- 서버 장애에 대비한 외부 백업은 아직 구성하지 않았습니다. 운영 중인 SQLite 파일과 WAL을 개별 복사하지 말고 SQLite 백업 API를 사용해 보호된 위치로 백업하세요. 백업을 Git에 추가하지 마세요.
+- 운영 중인 SQLite 파일과 WAL을 개별 복사하지 말고 SQLite 백업 API를 사용하세요. 아래 "DB 백업"의 타이머가 매일 서버 안에 백업합니다. 서버 디스크 자체를 잃는 경우에 대비한 서버 밖 사본은 자동이 아니므로 가끔 직접 내려받으세요. 백업을 Git에 추가하지 마세요.
 
 ## 1. Threads API 준비 상태 확인
 
@@ -149,6 +149,27 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now threads-check-posted.timer
 systemctl list-timers threads-check-posted.timer --all
 ```
+
+### DB 백업
+
+`threads-backup.timer`가 한국 시간 매일 오전 3시에 `data/threads.sqlite3`를 SQLite 백업 API로 `/var/backups/threads-harness/`에 복사합니다. 복사본의 무결성과 필수 테이블을 확인한 뒤 저장하고, 최근 14개만 남깁니다. 원본 DB가 없으면 빈 DB를 만들어 백업하지 않고 실패하며, 실패하면 기존 실패 알림이 옵니다. 서버가 꺼져 있었다면 켜질 때 한 번 실행합니다.
+
+```sh
+sudo cp deploy/threads-backup.service deploy/threads-backup.timer /etc/systemd/system/
+sudo cp src/backup_db.py /opt/threads-openai-harness/src/ && sudo chown threads-harness: /opt/threads-openai-harness/src/backup_db.py
+sudo systemctl daemon-reload
+sudo systemctl enable --now threads-backup.timer
+sudo systemctl start threads-backup.service   # 바로 한 번 실행
+sudo ls -l /var/backups/threads-harness/
+```
+
+백업은 서버 안에 있으므로 서버 디스크를 잃으면 함께 사라집니다. 서버 밖 사본은 내 PC에서 `ssh`로 내려받으세요.
+
+```sh
+ssh -i <키 파일> ubuntu@<서버 IP> "sudo bash -c 'cat \$(ls -t /var/backups/threads-harness/threads-*.sqlite3 | head -1)'" > threads-backup.sqlite3
+```
+
+복원하려면 서비스와 타이머를 멈추고 백업 파일을 `data/threads.sqlite3`로 복사한 뒤 소유자를 `threads-harness`로 바꾸고, 남아 있는 `threads.sqlite3-wal`과 `threads.sqlite3-shm` 파일은 지운 다음 다시 시작하세요.
 
 ## 5. 오류와 복구
 
