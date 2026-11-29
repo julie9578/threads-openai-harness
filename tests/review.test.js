@@ -162,6 +162,22 @@ test('검토가 승인하지 않으면 run은 저장하지 않고 실패한다',
   assert.equal(state.pending, null);
 });
 
+test('reviewModel을 지정하면 검토만 그 모델로 호출하고, 없으면 생성 모델을 그대로 쓴다', async t => {
+  for (const [reviewModel, expected] of [['strong-model', 'strong-model'], [undefined, 'gen-model']]) {
+    const dir = await tempDir(t);
+    const used = { generate: [], review: [] };
+    const fetchImpl = async (url, options) => {
+      const model = decodeURIComponent(/models\/([^:]+):/.exec(url)[1]);
+      if (isReviewRequest(options)) { used.review.push(model); return geminiReply(approval()); }
+      used.generate.push(model);
+      return geminiReply(generated);
+    };
+    await run({ config: { provider: 'gemini', apiKey: 'k', model: 'gen-model', reviewModel, publish: false, review: true }, profile: '자료', dir, now: date, fetchImpl, sleep: async () => {} });
+    assert.deepEqual(used.generate, ['gen-model']);
+    assert.deepEqual(used.review, [expected]);
+  }
+});
+
 test('검토를 끄면 검토 요청 없이 기존처럼 동작한다', async t => {
   const dir = await tempDir(t);
   let reviewCalls = 0;

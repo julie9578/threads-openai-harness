@@ -301,7 +301,7 @@ export async function run({ config, profile, dir, fetchImpl = fetch, now = new D
   let posts = generated;
   let reviewed = {};
   if (config.review) {
-    const result = await reviewLoop({ posts, recent, review: current => reviewPost({ provider: config.provider, apiKey, model: config.model, profile, recent, topics, posts: current, fetchImpl, sleep }) });
+    const result = await reviewLoop({ posts, recent, review: current => reviewPost({ provider: config.provider, apiKey, model: config.reviewModel || config.model, profile, recent, topics, posts: current, fetchImpl, sleep }) });
     posts = result.posts;
     reviewed = { topic: result.topic, review: { rounds: result.rounds, issues: result.issues } };
   }
