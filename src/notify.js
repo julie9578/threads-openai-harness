@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 
 // Discord rejects messages over 2000 characters; stay below that.
 export const MAX_ALERT_LENGTH = 1800;
-const SECRET_KEYS = ['THREADS_ACCESS_TOKEN', 'GEMINI_API_KEY', 'OPENAI_API_KEY', 'ALERT_WEBHOOK_URL'];
+const SECRET_KEYS = ['THREADS_ACCESS_TOKEN', 'GEMINI_API_KEY', 'OPENAI_API_KEY', 'ALERT_WEBHOOK_URL', 'SUMMARY_WEBHOOK_URL'];
 
 export function scrub(text, env = process.env) {
   let result = String(text);
@@ -31,11 +31,11 @@ export function buildMessage({ unit, host = os.hostname(), log = '', env = proce
 }
 
 // Works with both Discord ("content") and Slack ("text") incoming webhooks.
-export async function sendAlert({ url, text, fetchImpl = fetch }) {
-  if (!url) throw new Error('ALERT_WEBHOOK_URL이 설정되지 않아 알림을 보내지 않았습니다.');
+export async function sendAlert({ url, text, name = 'ALERT_WEBHOOK_URL', fetchImpl = fetch }) {
+  if (!url) throw new Error(`${name}이 설정되지 않아 알림을 보내지 않았습니다.`);
   let parsed;
-  try { parsed = new URL(url); } catch { throw new Error('ALERT_WEBHOOK_URL이 올바른 URL이 아닙니다.'); }
-  if (parsed.protocol !== 'https:') throw new Error('ALERT_WEBHOOK_URL은 https여야 합니다.');
+  try { parsed = new URL(url); } catch { throw new Error(`${name}이 올바른 URL이 아닙니다.`); }
+  if (parsed.protocol !== 'https:') throw new Error(`${name}은 https여야 합니다.`);
   const response = await fetchImpl(url, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -43,6 +43,56 @@ export async function sendAlert({ url, text, fetchImpl = fetch }) {
     signal: AbortSignal.timeout(20_000),
   });
   if (!response.ok) throw new Error(`알림 전송 실패 (HTTP ${response.status}).`);
+}
+
+export function buildSuccessMessage({ topic, host = os.hostname(), env = process.env }) {
+  return scrub(`[Threads 하네스] ✅ 게시 성공 (${host})${topic ? `\n주제: ${topic}` : ''}`, env);
+}
+
+// The harness appends a "요약" reply to longer posts. Shorter posts have none, so fall back to the post itself.
+export function pickSummary(posts) {
+  const last = posts.length > 1 ? posts[posts.length - 1] : '';
+  const match = /^요약\s*\n([\s\S]+)$/.exec(last);
+  return (match ? match[1] : posts[0] || '').trim();
+}
+
+export function buildSummaryMessage({ date, topic, posts, permalink, env = process.env }) {
+  const lines = [`📌 ${date} Threads 게시 요약`];
+  if (topic) lines.push(`주제: ${topic}`);
+  lines.push(`요약: ${pickSummary(posts)}`);
+  lines.push(permalink ? `🔗 ${permalink}` : '🔗 (게시물 링크를 가져오지 못했습니다)');
+  return scrub(lines.join('\n'), env).slice(0, MAX_ALERT_LENGTH);
+}
+
+export async function fetchPermalink({ id, token, version, fetchImpl = fetch }) {
+  const url = `https://graph.threads.com/${version}/${id}?${new URLSearchParams({ fields: 'permalink', access_token: token })}`;
+  const response = await fetchImpl(url, { method: 'GET', signal: AbortSignal.timeout(20_000) });
+  if (!response.ok) throw new Error(`Threads 게시물 링크 조회 실패 (HTTP ${response.status}).`);
+  const { permalink } = await response.json();
+  if (typeof permalink !== 'string' || !permalink.startsWith('https://')) throw new Error('Threads 게시물 링크 응답이 올바르지 않습니다.');
+  return permalink;
+}
+
+// Called after a successful publish. Nothing here may throw: the post is already live,
+// so a failed notification must not turn the run into a "failure".
+export async function notifyPublished({ result, date, config, env = process.env, host, fetchImpl = fetch, log = console }) {
+  const steps = [];
+  if (env.ALERT_WEBHOOK_URL) {
+    steps.push(['성공 알림', async () => sendAlert({ url: env.ALERT_WEBHOOK_URL, text: buildSuccessMessage({ topic: result.topic, host, env }), fetchImpl })]);
+  }
+  if (env.SUMMARY_WEBHOOK_URL) {
+    steps.push(['요약 알림', async () => {
+      let permalink;
+      try { permalink = await fetchPermalink({ id: result.id, token: config.token, version: config.version, fetchImpl }); }
+      catch (error) { log.error(`경고: ${scrub(error.message, env)}`); }
+      await sendAlert({ url: env.SUMMARY_WEBHOOK_URL, name: 'SUMMARY_WEBHOOK_URL', text: buildSummaryMessage({ date, topic: result.topic, posts: result.posts, permalink, env }), fetchImpl });
+    }]);
+  }
+  if (!steps.length) log.log('(알림 웹훅이 설정되지 않아 게시 알림을 건너뜁니다)');
+  for (const [label, step] of steps) {
+    try { await step(); log.log(`${label}을 보냈습니다.`); }
+    catch (error) { log.error(`경고: ${label} 전송 실패: ${scrub(error.message, env)}`); }
+  }
 }
 
 function readJournal(unit) {
