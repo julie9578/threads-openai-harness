@@ -148,7 +148,7 @@ async function processRecord(record, config, profile, dryRun) {
   return record.status;
 }
 
-export async function runDiscovery({ env = process.env, fetchImpl = fetch, now = new Date(), log = console } = {}) {
+export async function runDiscovery({ env = process.env, fetchImpl = fetch, now = new Date(), log = console }) {
   if (env.DISCOVER_REPLIES_ENABLED !== 'true') {
     log.log('DISCOVER_REPLIES_ENABLED가 true가 아니라 공개 게시물 탐색을 건너뜁니다.');
     return { status: 'disabled' };
