@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { generateGeminiPost, generatePost, loadState, rejectRepeats, saveState, run, similarity, validateText, validateThread, validateThreadParts, MIN_BODY_FOR_SUMMARY } from '../src/harness.js';
+import { generateCommentReply, generateGeminiPost, generatePost, loadState, rejectRepeats, saveState, run, similarity, validateText, validateThread, validateThreadParts, MIN_BODY_FOR_SUMMARY } from '../src/harness.js';
 import { initializeCommentReplies, insertCommentReply, loadCommentReplyState, saveCommentReply } from '../src/store.js';
 
 const config = { openaiKey: 'key', model: 'model', userId: '123', token: 'token', version: 'v1.0', publish: false };
@@ -58,6 +58,23 @@ test('Gemini 요청에 API 키 헤더와 지침을 넣고 응답을 추출한다
   assert.equal(request.options?.headers?.['x-goog-api-key'] ?? request.headers['x-goog-api-key'], 'key');
   assert.match(request.body, /내 작업/);
   assert.equal(JSON.parse(request.body).generationConfig.temperature, undefined);
+});
+
+test('댓글 답글 생성은 Gemini 5xx를 제한 재시도하고 구조화 결과를 반환한다', async () => {
+  let calls = 0;
+  const waits = [];
+  const result = await generateCommentReply({
+    provider: 'gemini', apiKey: 'key', model: 'gemini-flash', profile: '참고 자료',
+    postText: '게시물', commentText: '질문', sleep: async ms => waits.push(ms),
+    fetchImpl: async () => {
+      calls++;
+      if (calls === 1) return { ok: false, status: 503 };
+      return response({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify({ should_reply: true, reply: '짧은 답변입니다.' }) }] } }] });
+    },
+  });
+  assert.deepEqual(result, { shouldReply: true, reply: '짧은 답변입니다.' });
+  assert.equal(calls, 2);
+  assert.deepEqual(waits, [5000]);
 });
 
 test('Gemini의 내부 생각 텍스트는 게시 글에서 제외한다', async () => {

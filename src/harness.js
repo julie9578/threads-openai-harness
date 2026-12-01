@@ -166,7 +166,7 @@ function parseCommentReply(value) {
   return { shouldReply: true, reply };
 }
 
-export async function generateCommentReply({ provider, apiKey, model, profile, postText, commentText, fetchImpl = fetch }) {
+export async function generateCommentReply({ provider, apiKey, model, profile, postText, commentText, fetchImpl = fetch, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
   if (!apiKey) throw new Error(`${provider === 'openai' ? 'OPENAI_API_KEY' : 'GEMINI_API_KEY'}가 필요합니다.`);
   if (typeof profile !== 'string' || !profile.trim()) throw new Error('작업 참고 자료가 비어 있습니다.');
   if (typeof postText !== 'string' || !postText.trim() || typeof commentText !== 'string' || !commentText.trim()) {
@@ -195,19 +195,24 @@ export async function generateCommentReply({ provider, apiKey, model, profile, p
     if (body.status !== 'completed') throw new Error('OpenAI 댓글 답글 응답이 완료되지 않았습니다.');
     raw = (body.output || []).filter(item => item.type === 'message').flatMap(item => item.content || []).filter(item => item.type === 'output_text').map(item => item.text).join('');
   } else if (provider === 'gemini') {
-    const response = await fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
-      body: JSON.stringify({
-        system_instruction: { parts: [{ text: COMMENT_REPLY_INSTRUCTIONS }] },
-        contents: [{ role: 'user', parts: [{ text: input }] }],
-        generationConfig: {
-          maxOutputTokens: 512, responseMimeType: 'application/json',
-          responseSchema: { type: 'OBJECT', properties: { should_reply: { type: 'BOOLEAN' }, reply: { type: 'STRING' } }, required: ['should_reply', 'reply'] },
-        },
-      }),
-      signal: AbortSignal.timeout(60000),
-    });
+    let response;
+    for (let retry = 0; retry < 3; retry++) {
+      response = await fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
+        body: JSON.stringify({
+          system_instruction: { parts: [{ text: COMMENT_REPLY_INSTRUCTIONS }] },
+          contents: [{ role: 'user', parts: [{ text: input }] }],
+          generationConfig: {
+            maxOutputTokens: 512, responseMimeType: 'application/json',
+            responseSchema: { type: 'OBJECT', properties: { should_reply: { type: 'BOOLEAN' }, reply: { type: 'STRING' } }, required: ['should_reply', 'reply'] },
+          },
+        }),
+        signal: AbortSignal.timeout(60000),
+      });
+      if (![500, 502, 503, 504].includes(response.status) || retry === 2) break;
+      await sleep((retry + 1) * 5000);
+    }
     if (!response.ok) throw new Error(`Gemini 댓글 답글 요청 실패 (HTTP ${response.status}).`);
     raw = extractGeminiText(await response.json());
   } else {
