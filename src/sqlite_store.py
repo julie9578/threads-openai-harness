@@ -31,6 +31,15 @@ def main():
                 record_json TEXT NOT NULL
             );
             CREATE TABLE IF NOT EXISTS pending (singleton INTEGER PRIMARY KEY CHECK(singleton=1), record_json TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS comment_replies (
+                comment_id TEXT PRIMARY KEY,
+                status TEXT NOT NULL,
+                record_json TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS comment_reply_metadata (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
         ''')
         operation = request['operation']
         marker = db.execute("SELECT value FROM metadata WHERE key='initialized'").fetchone()
@@ -58,6 +67,30 @@ def main():
                     db.execute('INSERT INTO pending(singleton,record_json) VALUES(1,?)', (json.dumps(state['pending'], ensure_ascii=False),))
                 db.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES('initialized','1')")
             print(json.dumps({'migrated': operation == 'migrate'}))
+        elif operation == 'load_comment_replies':
+            records = [json.loads(row[0]) for row in db.execute('SELECT record_json FROM comment_replies ORDER BY rowid')]
+            initialized = db.execute("SELECT value FROM comment_reply_metadata WHERE key='initialized'").fetchone()
+            print(json.dumps({'records': records, 'initialized': bool(initialized)}, ensure_ascii=False))
+        elif operation == 'insert_comment_reply':
+            record = request['record']
+            db.execute('INSERT OR IGNORE INTO comment_replies(comment_id,status,record_json) VALUES(?,?,?)',
+                       (record['commentId'], record['status'], json.dumps(record, ensure_ascii=False)))
+            print(json.dumps({'inserted': db.execute('SELECT changes()').fetchone()[0] == 1}))
+        elif operation == 'save_comment_reply':
+            record = request['record']
+            db.execute('INSERT INTO comment_replies(comment_id,status,record_json) VALUES(?,?,?) '
+                       'ON CONFLICT(comment_id) DO UPDATE SET status=excluded.status,record_json=excluded.record_json',
+                       (record['commentId'], record['status'], json.dumps(record, ensure_ascii=False)))
+            print(json.dumps({'saved': True}))
+        elif operation == 'initialize_comment_replies':
+            records = request['records']
+            db.execute('BEGIN IMMEDIATE')
+            with db:
+                for record in records:
+                    db.execute('INSERT OR IGNORE INTO comment_replies(comment_id,status,record_json) VALUES(?,?,?)',
+                               (record['commentId'], record['status'], json.dumps(record, ensure_ascii=False)))
+                db.execute("INSERT OR IGNORE INTO comment_reply_metadata(key,value) VALUES('initialized','1')")
+            print(json.dumps({'initialized': True, 'count': len(records)}))
         else:
             raise ValueError('알 수 없는 저장소 명령입니다.')
     finally:

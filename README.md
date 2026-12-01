@@ -60,6 +60,10 @@ THREADS_API_VERSION=v1.0
 PUBLISH_ENABLED=false
 REVIEW_ENABLED=true
 REVIEW_MODEL=
+AUTO_REPLY_ENABLED=false
+AUTO_REPLY_DRY_RUN=false
+AUTO_REPLY_LOOKBACK_DAYS=30
+AUTO_REPLY_MAX_PER_RUN=5
 ALERT_WEBHOOK_URL=
 ```
 
@@ -85,6 +89,24 @@ sudo journalctl -u threads-harness.service -n 50 --no-pager
 ```
 
 타이머는 서버 로컬 시간대와 상관없이 Asia/Seoul 기준입니다. 해당 systemd가 시간대가 포함된 `OnCalendar`를 지원해야 합니다. `systemd-analyze calendar '*-*-* 09:00:00 Asia/Seoul'`로 확인할 수 있습니다. 중단하려면 `sudo systemctl disable --now threads-harness.timer`를 실행하세요. 타이머가 활성화되어 있으면 드라이런도 매번 API를 호출합니다.
+
+### 댓글 자동 답글
+
+하네스가 게시해 DB에 기록한 최근 글의 **직접 댓글**을 15분마다 확인하고, 다른 사람의 댓글에 AI가 짧은 답글을 만들어 게시합니다. 자신의 댓글은 답글 대상에서 제외하며, 스팸·광고·괴롭힘·개인정보 노출·무관한 내용은 AI가 건너뛸 수 있습니다. 첫 실행에서는 이미 달려 있던 댓글을 기준선으로만 기록하고 답글을 달지 않습니다. 이후 새로 발견된 댓글만 처리하며, 댓글마다 한 번만 답합니다. 조회 범위 기본값은 최근 30일, 한 번의 실행에서 게시할 답글은 최대 5개입니다. 이 자동 기능은 하네스가 게시 이력에 기록한 글에만 적용됩니다.
+
+Threads 앱에 기존 `threads_basic`, `threads_content_publish` 권한 외에 **`threads_read_replies`와 `threads_manage_replies` 권한**을 추가하고, 두 권한을 포함한 액세스 토큰을 `/etc/threads-harness.env`에 설정해야 합니다. 댓글 답글은 `PUBLISH_ENABLED=true`와 `AUTO_REPLY_ENABLED=true`가 모두 설정된 경우에만 게시됩니다. 기본값은 `AUTO_REPLY_ENABLED=false`입니다. 먼저 서버에서 `AUTO_REPLY_ENABLED=true`, `AUTO_REPLY_DRY_RUN=true`, `PUBLISH_ENABLED=false`로 실행하면 댓글 조회·AI 초안 생성·DB 저장까지 게시 없이 확인할 수 있습니다. 드라이런 초안은 `comment_replies` 테이블의 `dry_run` 상태로 저장되며, 게시 설정을 켜면 저장된 초안부터 이어서 처리합니다. 운영 답글을 실제 게시하려면 `AUTO_REPLY_DRY_RUN=false`로 설정합니다. `AUTO_REPLY_LOOKBACK_DAYS`와 `AUTO_REPLY_MAX_PER_RUN`으로 조회 기간과 실행당 최대 답글 수를 조정할 수 있습니다.
+
+```sh
+sudo cp deploy/threads-comment-replies.service deploy/threads-comment-replies.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now threads-comment-replies.timer
+systemctl list-timers threads-comment-replies.timer --all
+# 처음에는 한 번 수동 실행해 기존 댓글 기준선을 만듭니다.
+sudo systemctl start threads-comment-replies.service
+sudo journalctl -u threads-comment-replies.service -n 30 --no-pager
+```
+
+게시 결과가 불확실한 댓글은 중복 답글 방지를 위해 자동 재시도하지 않습니다. 해당 건은 `data/threads.sqlite3`의 `comment_replies` 상태와 systemd 로그를 확인하세요. 중단하려면 `sudo systemctl disable --now threads-comment-replies.timer`를 실행합니다.
 
 ### 토큰 자동 갱신
 

@@ -61,3 +61,19 @@ export async function loadSqliteState(dir) {
 export async function saveSqliteState(dir, state) {
   return call(dir, { operation: 'save', state });
 }
+
+export async function loadCommentReplyState(dir) {
+  return call(dir, { operation: 'load_comment_replies' });
+}
+
+export async function insertCommentReply(dir, record) {
+  return call(dir, { operation: 'insert_comment_reply', record });
+}
+
+export async function saveCommentReply(dir, record) {
+  return call(dir, { operation: 'save_comment_reply', record });
+}
+
+export async function initializeCommentReplies(dir, records) {
+  return call(dir, { operation: 'initialize_comment_replies', records });
+}
