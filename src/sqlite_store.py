@@ -73,14 +73,17 @@ def main():
             print(json.dumps({'records': records, 'initialized': bool(initialized)}, ensure_ascii=False))
         elif operation == 'insert_comment_reply':
             record = request['record']
-            db.execute('INSERT OR IGNORE INTO comment_replies(comment_id,status,record_json) VALUES(?,?,?)',
-                       (record['commentId'], record['status'], json.dumps(record, ensure_ascii=False)))
-            print(json.dumps({'inserted': db.execute('SELECT changes()').fetchone()[0] == 1}))
+            with db:
+                db.execute('INSERT OR IGNORE INTO comment_replies(comment_id,status,record_json) VALUES(?,?,?)',
+                           (record['commentId'], record['status'], json.dumps(record, ensure_ascii=False)))
+                inserted = db.execute('SELECT changes()').fetchone()[0] == 1
+            print(json.dumps({'inserted': inserted}))
         elif operation == 'save_comment_reply':
             record = request['record']
-            db.execute('INSERT INTO comment_replies(comment_id,status,record_json) VALUES(?,?,?) '
-                       'ON CONFLICT(comment_id) DO UPDATE SET status=excluded.status,record_json=excluded.record_json',
-                       (record['commentId'], record['status'], json.dumps(record, ensure_ascii=False)))
+            with db:
+                db.execute('INSERT INTO comment_replies(comment_id,status,record_json) VALUES(?,?,?) '
+                           'ON CONFLICT(comment_id) DO UPDATE SET status=excluded.status,record_json=excluded.record_json',
+                           (record['commentId'], record['status'], json.dumps(record, ensure_ascii=False)))
             print(json.dumps({'saved': True}))
         elif operation == 'initialize_comment_replies':
             records = request['records']

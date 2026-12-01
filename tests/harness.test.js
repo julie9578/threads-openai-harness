@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { generateGeminiPost, generatePost, loadState, rejectRepeats, saveState, run, similarity, validateText, validateThread, validateThreadParts, MIN_BODY_FOR_SUMMARY } from '../src/harness.js';
+import { initializeCommentReplies, insertCommentReply, loadCommentReplyState, saveCommentReply } from '../src/store.js';
 
 const config = { openaiKey: 'key', model: 'model', userId: '123', token: 'token', version: 'v1.0', publish: false };
 const response = body => ({ ok: true, status: 200, json: async () => body });
@@ -366,6 +367,23 @@ test('SQLite 저장 실패 시 기존 상태를 트랜잭션으로 보존한다'
   await saveState(dir, initial);
   await assert.rejects(saveState(dir, { history: [{ date: '2026-11-22', status: 'invalid', text: '오류' }], pending: null }));
   assert.deepEqual(await loadState(dir), initial);
+});
+
+test('댓글 기준선·새 댓글·초안 상태를 SQLite에 커밋한다', async t => {
+  const dir = await tempDir(t);
+  const baseline = { commentId: '1001', status: 'baseline', commentText: '기존 댓글' };
+  await initializeCommentReplies(dir, [baseline]);
+  assert.deepEqual(await loadCommentReplyState(dir), { records: [baseline], initialized: true });
+
+  const fresh = { commentId: '1002', status: 'new', commentText: '새 댓글' };
+  assert.deepEqual(await insertCommentReply(dir, fresh), { inserted: true });
+  assert.deepEqual(await insertCommentReply(dir, fresh), { inserted: false });
+  fresh.status = 'dry_run';
+  fresh.replyText = '초안';
+  await saveCommentReply(dir, fresh);
+  const state = await loadCommentReplyState(dir);
+  assert.equal(state.records.find(record => record.commentId === '1002').status, 'dry_run');
+  assert.equal(state.records.find(record => record.commentId === '1002').replyText, '초안');
 });
 
 test('서로 다른 SQLite 및 JSON 상태가 함께 있으면 JSON을 삭제하지 않고 중단한다', async t => {
