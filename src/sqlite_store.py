@@ -40,6 +40,15 @@ def main():
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS discovered_replies (
+                media_id TEXT PRIMARY KEY,
+                status TEXT NOT NULL,
+                record_json TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS discovery_metadata (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
         ''')
         operation = request['operation']
         marker = db.execute("SELECT value FROM metadata WHERE key='initialized'").fetchone()
@@ -93,6 +102,32 @@ def main():
                     db.execute('INSERT OR IGNORE INTO comment_replies(comment_id,status,record_json) VALUES(?,?,?)',
                                (record['commentId'], record['status'], json.dumps(record, ensure_ascii=False)))
                 db.execute("INSERT OR IGNORE INTO comment_reply_metadata(key,value) VALUES('initialized','1')")
+            print(json.dumps({'initialized': True, 'count': len(records)}))
+        elif operation == 'load_discovery_state':
+            records = [json.loads(row[0]) for row in db.execute('SELECT record_json FROM discovered_replies ORDER BY rowid')]
+            initialized = db.execute("SELECT value FROM discovery_metadata WHERE key='initialized'").fetchone()
+            print(json.dumps({'records': records, 'initialized': bool(initialized)}, ensure_ascii=False))
+        elif operation == 'insert_discovered_reply':
+            record = request['record']
+            with db:
+                db.execute('INSERT OR IGNORE INTO discovered_replies(media_id,status,record_json) VALUES(?,?,?)',
+                           (record['mediaId'], record['status'], json.dumps(record, ensure_ascii=False)))
+                inserted = db.execute('SELECT changes()').fetchone()[0] == 1
+            print(json.dumps({'inserted': inserted}))
+        elif operation == 'save_discovered_reply':
+            record = request['record']
+            with db:
+                db.execute('INSERT INTO discovered_replies(media_id,status,record_json) VALUES(?,?,?) '
+                           'ON CONFLICT(media_id) DO UPDATE SET status=excluded.status,record_json=excluded.record_json',
+                           (record['mediaId'], record['status'], json.dumps(record, ensure_ascii=False)))
+            print(json.dumps({'saved': True}))
+        elif operation == 'initialize_discovery':
+            records = request['records']
+            with db:
+                for record in records:
+                    db.execute('INSERT OR IGNORE INTO discovered_replies(media_id,status,record_json) VALUES(?,?,?)',
+                               (record['mediaId'], record['status'], json.dumps(record, ensure_ascii=False)))
+                db.execute("INSERT OR IGNORE INTO discovery_metadata(key,value) VALUES('initialized','1')")
             print(json.dumps({'initialized': True, 'count': len(records)}))
         else:
             raise ValueError('알 수 없는 저장소 명령입니다.')

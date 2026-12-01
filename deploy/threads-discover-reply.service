@@ -1,0 +1,12 @@
+[Unit]
+Description=Reply to relevant public Threads posts
+OnFailure=threads-notify-failure@%n.service
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=threads-harness
+WorkingDirectory=/opt/threads-openai-harness
+EnvironmentFile=/etc/threads-harness.env
+ExecStart=/usr/bin/node /opt/threads-openai-harness/src/discover-replies.js
