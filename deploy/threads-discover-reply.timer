@@ -1,9 +1,0 @@
-[Unit]
-Description=Search relevant public Threads posts hourly
-
-[Timer]
-OnCalendar=hourly
-Persistent=false
-
-[Install]
-WantedBy=timers.target

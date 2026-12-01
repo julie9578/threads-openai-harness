@@ -77,19 +77,3 @@ export async function saveCommentReply(dir, record) {
 export async function initializeCommentReplies(dir, records) {
   return call(dir, { operation: 'initialize_comment_replies', records });
 }
-
-export async function loadDiscoveryState(dir) {
-  return call(dir, { operation: 'load_discovery_state' });
-}
-
-export async function insertDiscoveredReply(dir, record) {
-  return call(dir, { operation: 'insert_discovered_reply', record });
-}
-
-export async function saveDiscoveredReply(dir, record) {
-  return call(dir, { operation: 'save_discovered_reply', record });
-}
-
-export async function initializeDiscovery(dir, records) {
-  return call(dir, { operation: 'initialize_discovery', records });
-}

@@ -64,11 +64,6 @@ AUTO_REPLY_ENABLED=false
 AUTO_REPLY_DRY_RUN=false
 AUTO_REPLY_LOOKBACK_DAYS=30
 AUTO_REPLY_MAX_PER_RUN=5
-DISCOVER_REPLIES_ENABLED=false
-DISCOVER_REPLIES_DRY_RUN=true
-DISCOVER_KEYWORDS=Cline,AI 개발,소프트웨어 개발
-DISCOVER_LOOKBACK_HOURS=6
-DISCOVER_MAX_PER_RUN=2
 ALERT_WEBHOOK_URL=
 ```
 
@@ -112,27 +107,6 @@ sudo journalctl -u threads-comment-replies.service -n 30 --no-pager
 ```
 
 게시 결과가 불확실한 댓글은 중복 답글 방지를 위해 자동 재시도하지 않습니다. 해당 건은 `data/threads.sqlite3`의 `comment_replies` 상태와 systemd 로그를 확인하세요. 중단하려면 `sudo systemctl disable --now threads-comment-replies.timer`를 실행합니다.
-
-### 비슷한 분야의 공개 게시물에 댓글
-
-`data/profile.md`의 분야·독자 정보를 참고해 검색된 공개 게시물이 계정 주제와 맞고 실질적으로 보탤 내용이 있을 때만 AI가 댓글 초안을 만듭니다. 이 기능은 임의 피드를 훑지 않고 Threads 키워드/태그 검색 결과만 사용합니다. 검색어는 `/etc/threads-harness.env`의 `DISCOVER_KEYWORDS`에 쉼표로 구분해 최대 5개 지정합니다. 예를 들어 `Cline,AI 개발,소프트웨어 개발`입니다. 주제와 무관하거나 억지로 칭찬만 하게 되는 게시물은 건너뜁니다.
-
-공개 게시물 검색에는 Meta 앱의 **`threads_keyword_search` 고급 액세스 승인**과 이 권한을 포함해 새로 발급한 사용자 토큰이 필요합니다. 승인되지 않은 권한으로는 검색 결과가 본인 게시물에 한정됩니다. 다른 사람의 검색 결과에 댓글을 게시할 때에는 `threads_basic`, `threads_content_publish`, `threads_manage_replies` 및 `threads_keyword_search` 권한이 필요합니다. 검색 API는 사용자당 24시간 동안 2,200회까지 허용합니다. 아래 타이머는 시간당 최대 5개 검색어를 조회합니다.
-
-기본은 게시하지 않는 드라이런입니다. 첫 실행은 현재 검색 결과를 기준선으로 저장하고 지나간 게시물에는 댓글을 달지 않습니다. 이후 새로 발견된 게시물만 처리합니다. `DISCOVER_LOOKBACK_HOURS`(기본 6시간)와 실행당 최대 댓글 수(`DISCOVER_MAX_PER_RUN`, 기본 2개)를 조정할 수 있습니다. 드라이런 결과는 `data/threads.sqlite3`의 `discovered_replies` 테이블에서 확인합니다.
-
-```sh
-sudo cp deploy/threads-discover-reply.service deploy/threads-discover-reply.timer /etc/systemd/system/
-sudo systemctl daemon-reload
-# 우선 DISCOVER_REPLIES_ENABLED=true, DISCOVER_REPLIES_DRY_RUN=true, PUBLISH_ENABLED=false로 실행
-sudo systemctl start threads-discover-reply.service
-sudo journalctl -u threads-discover-reply.service -n 30 --no-pager
-# 공개 댓글 게시를 허용한 뒤 DISCOVER_REPLIES_DRY_RUN=false와 PUBLISH_ENABLED=true로 바꾸고 타이머 활성화
-sudo systemctl enable --now threads-discover-reply.timer
-systemctl list-timers threads-discover-reply.timer --all
-```
-
-드라이런에서 분야 판별과 초안 저장을 확인한 뒤 실제 댓글을 게시하려면 `DISCOVER_REPLIES_DRY_RUN=false`와 `PUBLISH_ENABLED=true`가 모두 필요합니다. 실제 게시가 불확실한 경우 중복 방지를 위해 자동 재시도하지 않습니다. 기록은 `data/threads.sqlite3`의 `discovered_replies`에 남습니다. 중단하려면 `sudo systemctl disable --now threads-discover-reply.timer`를 실행합니다.
 
 ### 토큰 자동 갱신
 
