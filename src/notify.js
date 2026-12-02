@@ -25,7 +25,11 @@ export function buildMessage({ unit, host = os.hostname(), log = '', env = proce
     const marker = '댓글 답글 오류:';
     const failure = [...lines].reverse().find(line => line.includes(marker));
     const reason = failure ? failure.slice(failure.indexOf(marker) + marker.length).trim() : '대댓글 작업이 오류로 종료됐습니다.';
-    return scrub(`[Threads 하네스] ⚠️ 대댓글 기능 실패 알림 (${host})\n사유: ${reason}`, env).slice(0, MAX_ALERT_LENGTH);
+    const targetLine = [...lines].reverse().find(line => line.includes('댓글 답글 대상:'));
+    const permalink = targetLine?.match(/\bpermalink=(https:\/\/\S+)/)?.[1];
+    const commentLink = permalink && /^https:\/\/(?:www\.)?threads\.(?:net|com)\//.test(permalink)
+      ? `\n댓글: ${permalink}` : '';
+    return scrub(`[Threads 하네스] ⚠️ 대댓글 기능 실패 알림 (${host})\n사유: ${reason}${commentLink}`, env).slice(0, MAX_ALERT_LENGTH);
   }
   const body = lines.length ? `\n\`\`\`\n${lines.join('\n')}\n\`\`\`` : '\n(로그를 가져오지 못했습니다. `journalctl -u ' + unit + '`로 확인하세요.)';
   const text = scrub(`[Threads 하네스] ${unit} 실패 (${host})${body}`, env);

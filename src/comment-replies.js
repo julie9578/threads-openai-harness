@@ -11,7 +11,7 @@ import { scrub, sendAlert } from './notify.js';
 const root = process.cwd();
 const dir = path.join(root, 'data');
 const lock = path.join(dir, 'comment-replies.lock');
-const REPLY_FIELDS = 'id,text,timestamp,is_reply,replied_to,is_reply_owned_by_me,root_post';
+const REPLY_FIELDS = 'id,text,timestamp,is_reply,replied_to,is_reply_owned_by_me,root_post,permalink';
 const MAX_PAGES_PER_POST = 100;
 
 function clampInteger(value, fallback, min, max) {
@@ -85,6 +85,7 @@ async function collectCandidates(targets, config) {
       if (!candidates.has(reply.id)) {
         candidates.set(reply.id, {
           commentId: reply.id,
+          commentPermalink: typeof reply.permalink === 'string' && reply.permalink.startsWith('https://') ? reply.permalink : null,
           parentPostId,
           postText,
           commentText: reply.text.trim(),
@@ -175,7 +176,8 @@ async function notifySkippedReply(record) {
   const text = scrub(
     `[Threads 하네스] ⚠️ 대댓글 기능 실패 알림\n댓글 1건을 건너뛰었습니다.\n사유: ${skipReasonMessage(record.skipReason)}`,
   );
-  await sendAlert({ url: process.env.ALERT_WEBHOOK_URL, text });
+  const linkedText = record.commentPermalink ? `${text}\n댓글: ${record.commentPermalink}` : text;
+  await sendAlert({ url: process.env.ALERT_WEBHOOK_URL, text: linkedText });
 }
 
 async function main() {
@@ -233,7 +235,15 @@ async function main() {
 
     const records = new Map(replyState.records.map(record => [record.commentId, record]));
     for (const candidate of candidates) {
-      if (records.has(candidate.commentId)) continue;
+      if (records.has(candidate.commentId)) {
+        const existing = records.get(candidate.commentId);
+        if (!existing.commentPermalink && candidate.commentPermalink) {
+          existing.commentPermalink = candidate.commentPermalink;
+          existing.updatedAt = new Date().toISOString();
+          await saveCommentReply(dir, existing);
+        }
+        continue;
+      }
       const inserted = await insertCommentReply(dir, candidate);
       if (inserted.inserted) records.set(candidate.commentId, candidate);
     }
@@ -248,6 +258,7 @@ async function main() {
     let skipped = 0;
     let drafted = 0;
     for (const record of work) {
+      console.log(`댓글 답글 대상: commentId=${record.commentId}${record.commentPermalink ? ` permalink=${record.commentPermalink}` : ''}`);
       const result = await processReplyRecord(record, config, profile, dryRun);
       if (result === 'published') published++;
       if (result === 'skipped') {
