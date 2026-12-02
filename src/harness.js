@@ -163,6 +163,11 @@ function parseCommentReply(value) {
   if (!data.should_reply) return { shouldReply: false, reply: '' };
   const reply = validateText(data.reply);
   if (threadsLength(reply) > 400) throw new Error('댓글 답글은 400자를 넘을 수 없습니다.');
+  const visibleLength = [...reply.replace(/\s/g, '')].length;
+  const questionMarks = [...reply].filter(character => character === '?').length;
+  if (!/[가-힣]/.test(reply) || questionMarks >= Math.max(3, Math.ceil(visibleLength * 0.2))) {
+    throw new Error('AI 답글이 한국어가 아니거나 물음표 문자가 비정상적으로 많아 게시를 중단했습니다.');
+  }
   return { shouldReply: true, reply };
 }
 
