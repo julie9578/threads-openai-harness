@@ -345,7 +345,7 @@ export async function saveState(dir, state) {
 export const CONTAINER_POLL_MS = 5000;
 export const CONTAINER_POLL_LIMIT = 24;
 
-export async function waitForContainer({ token, version, containerId, fetchImpl = fetch, sleep }) {
+export async function waitForContainer({ token, version, containerId, fetchImpl = fetch, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
   for (let attempt = 0; attempt < CONTAINER_POLL_LIMIT; attempt++) {
     await sleep(CONTAINER_POLL_MS);
     const url = `https://graph.threads.com/${version}/${containerId}?${new URLSearchParams({ fields: 'status', access_token: token })}`;
