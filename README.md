@@ -92,9 +92,11 @@ sudo journalctl -u threads-harness.service -n 50 --no-pager
 
 ### 댓글 자동 답글
 
-하네스가 게시해 DB에 기록한 최근 글의 **직접 댓글**을 15분마다 확인하고, 다른 사람의 댓글에 AI가 짧은 답글을 만들어 게시합니다. 자신의 댓글은 답글 대상에서 제외하며, 스팸·광고·괴롭힘·개인정보 노출·무관한 내용은 AI가 건너뛸 수 있습니다. 첫 실행에서는 이미 달려 있던 댓글을 기준선으로만 기록하고 답글을 달지 않습니다. 이후 새로 발견된 댓글만 처리하며, 댓글마다 한 번만 답합니다. 조회 범위 기본값은 최근 30일, 한 번의 실행에서 게시할 답글은 최대 5개입니다. 이 자동 기능은 하네스가 게시 이력에 기록한 글에만 적용됩니다.
+하네스가 게시해 DB에 기록한 최근 글의 **직접 댓글**을 3시간마다 확인하고, 다른 사람의 댓글에 AI가 짧은 답글을 만들어 게시합니다. 자신의 댓글은 답글 대상에서 제외하며, 스팸·광고·괴롭힘·개인정보 노출·무관한 내용은 AI가 건너뛸 수 있습니다. 첫 실행에서는 이미 달려 있던 댓글을 기준선으로만 기록하고 답글을 달지 않습니다. 이후 새로 발견된 댓글만 처리하며, 댓글마다 한 번만 답합니다. 조회 범위 기본값은 최근 30일, 한 번의 실행에서 게시할 답글은 최대 5개입니다. 이 자동 기능은 하네스가 게시 이력에 기록한 글에만 적용됩니다.
 
 Threads 앱에 기존 `threads_basic`, `threads_content_publish` 권한 외에 **`threads_read_replies`와 `threads_manage_replies` 권한**을 추가하고, 두 권한을 포함한 액세스 토큰을 `/etc/threads-harness.env`에 설정해야 합니다. 댓글 답글은 `PUBLISH_ENABLED=true`와 `AUTO_REPLY_ENABLED=true`가 모두 설정된 경우에만 게시됩니다. 기본값은 `AUTO_REPLY_ENABLED=false`입니다. 먼저 서버에서 `AUTO_REPLY_ENABLED=true`, `AUTO_REPLY_DRY_RUN=true`, `PUBLISH_ENABLED=false`로 실행하면 댓글 조회·AI 초안 생성·DB 저장까지 게시 없이 확인할 수 있습니다. 드라이런 초안은 `comment_replies` 테이블의 `dry_run` 상태로 저장되며, 게시 설정을 켜면 저장된 초안부터 이어서 처리합니다. 운영 답글을 실제 게시하려면 `AUTO_REPLY_DRY_RUN=false`로 설정합니다. `AUTO_REPLY_LOOKBACK_DAYS`와 `AUTO_REPLY_MAX_PER_RUN`으로 조회 기간과 실행당 최대 답글 수를 조정할 수 있습니다.
+
+AI가 답글을 건너뛰면 `ALERT_WEBHOOK_URL`로 건너뛴 이유를 알립니다. 대댓글 작업이 오류로 종료되면 `OnFailure=` 알림에도 원인을 간단히 표시합니다.
 
 ```sh
 sudo cp deploy/threads-comment-replies.service deploy/threads-comment-replies.timer /etc/systemd/system/
@@ -122,7 +124,7 @@ sudo journalctl -u threads-token-refresh.service -n 20 --no-pager
 
 ### 실패 알림
 
-글 게시나 토큰 갱신이 실패하면 웹훅으로 알림을 보냅니다. 두 서비스에 `OnFailure=`가 걸려 있어 오류 종료, 검토 거부, 크래시를 모두 잡습니다. 알림에는 실패한 서비스 이름과 최근 로그 15줄이 들어가며, 토큰, API 키, 웹훅 주소는 가려서 보냅니다. 타이머 자체가 돌지 않는 경우(서버 정지 등)는 감지하지 못합니다.
+글 게시, 토큰 갱신 또는 댓글 답글 작업이 실패하면 웹훅으로 알림을 보냅니다. 서비스에 `OnFailure=`가 걸려 있어 오류 종료와 크래시를 잡습니다. 댓글 답글 알림은 간단한 오류 사유를 표시하고, 다른 서비스 알림은 최근 로그를 포함합니다. 토큰, API 키, 웹훅 주소는 가려서 보냅니다. 타이머 자체가 돌지 않는 경우(서버 정지 등)는 감지하지 못합니다.
 
 1. Discord(채널 설정 → 연동 → 웹후크) 또는 Slack(Incoming Webhooks)에서 웹훅 URL을 만듭니다. 두 형식을 모두 지원하며 `https`만 허용합니다.
 2. `/etc/threads-harness.env`에 한 줄을 추가합니다. 이 파일은 root 소유(600)로 유지하세요.

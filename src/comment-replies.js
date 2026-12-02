@@ -6,6 +6,7 @@ import {
 import {
   initializeCommentReplies, insertCommentReply, loadCommentReplyState, saveCommentReply,
 } from './store.js';
+import { scrub, sendAlert } from './notify.js';
 
 const root = process.cwd();
 const dir = path.join(root, 'data');
@@ -165,6 +166,18 @@ async function processReplyRecord(record, config, profile, dryRun) {
   return record.status;
 }
 
+function skipReasonMessage(reason) {
+  if (reason === 'model_declined') return 'AI가 답글 대상이 아니라고 판단했습니다.';
+  return `처리 사유 코드: ${reason || '알 수 없음'}`;
+}
+
+async function notifySkippedReply(record) {
+  const text = scrub(
+    `[Threads 하네스] ⚠️ 대댓글 기능 실패 알림\n댓글 1건을 건너뛰었습니다.\n사유: ${skipReasonMessage(record.skipReason)}`,
+  );
+  await sendAlert({ url: process.env.ALERT_WEBHOOK_URL, text });
+}
+
 async function main() {
   if (process.env.AUTO_REPLY_ENABLED !== 'true') {
     console.log('AUTO_REPLY_ENABLED가 true가 아니라 댓글 확인을 건너뜁니다.');
@@ -237,7 +250,10 @@ async function main() {
     for (const record of work) {
       const result = await processReplyRecord(record, config, profile, dryRun);
       if (result === 'published') published++;
-      if (result === 'skipped') skipped++;
+      if (result === 'skipped') {
+        skipped++;
+        await notifySkippedReply(record);
+      }
       if (result === 'dry_run') drafted++;
     }
     console.log(`댓글 ${candidates.length}개 확인, 답글 ${published}개 게시, 초안 ${drafted}개 저장, 건너뜀 ${skipped}개${uncertain ? `, 결과 불확실 ${uncertain}개는 자동 재시도 안 함` : ''}${dryRun ? ' (드라이런)' : ''}.`);
